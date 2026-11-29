@@ -219,6 +219,37 @@ mod tests {
         .unwrap();
     }
 
+    /// Regression: a rescan deletes the old file rows. Without an index on
+    /// the self-referencing `duplicate_of_file_id` (and on
+    /// `migration_items.source_file_id`) SQLite's foreign-key check scans the
+    /// whole files table per deleted row, which hung on 170k files.
+    #[test]
+    fn rescan_of_large_root_is_fast() {
+        let db = Database::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let root = roots::add_source(c, "D:\\A", None)?;
+            let mut r = sample();
+            r.files = (0..40_000)
+                .map(|i| FileRecord {
+                    dir: i % 2,
+                    path: format!("D:\\A\\f{i}.bin"),
+                    filename: format!("f{i}.bin"),
+                    extension: Some("bin".into()),
+                    size: 1,
+                    modified: Some(1),
+                    created: None,
+                })
+                .collect();
+            aggregate(&mut r);
+            replace_root_index(c, root.id, &r, 1, |_| {})?;
+            let t = std::time::Instant::now();
+            replace_root_index(c, root.id, &r, 1, |_| {})?;
+            assert!(t.elapsed().as_secs() < 5, "rescan took {:?}", t.elapsed());
+            Ok(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn empty_result_keeps_old_index() {
         let db = Database::open_in_memory().unwrap();
