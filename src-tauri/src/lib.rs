@@ -1,0 +1,54 @@
+//! FileForge backend entry point.
+
+mod commands;
+mod db;
+mod error;
+mod fs_probe;
+mod ollama;
+mod paths;
+mod volumes;
+
+use std::sync::Arc;
+
+use tauri::Manager;
+
+use commands::AppState;
+use db::Database;
+
+pub const DB_FILE_NAME: &str = "fileforge.db";
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let db_path = data_dir.join(DB_FILE_NAME);
+            let db = Database::open(&db_path)
+                .map_err(|e| format!("Index-Datenbank {} konnte nicht geöffnet werden: {e}", db_path.display()))?;
+            let http = reqwest::Client::builder()
+                .user_agent(concat!("FileForge/", env!("CARGO_PKG_VERSION")))
+                .build()?;
+            app.manage(AppState {
+                db: Arc::new(db),
+                db_path,
+                http,
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_app_info,
+            commands::list_roots,
+            commands::add_source_root,
+            commands::set_target_root,
+            commands::update_root_label,
+            commands::remove_root,
+            commands::reorder_sources,
+            commands::inspect_path,
+            commands::get_index_stats,
+            commands::check_ollama,
+            commands::list_volumes,
+        ])
+        .run(tauri::generate_context!())
+        .expect("FileForge konnte nicht gestartet werden");
+}

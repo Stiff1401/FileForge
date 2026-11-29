@@ -1,0 +1,36 @@
+[package]
+name = "fileforge"
+version = "0.1.0"
+description = "FileForge – Speicheranalyse, Deduplizierung und Konsolidierung"
+authors = ["Stiff1401"]
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "fileforge_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["time"] }
+log = "0.4"
+sysinfo = { version = "0.36.1", default-features = false, features = ["disk"] }
+fs4 = "1.1.0"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

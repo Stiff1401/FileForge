@@ -1,0 +1,58 @@
+import { useCallback, useEffect, useState } from "react";
+import Sidebar from "./components/Sidebar";
+import StatusBar from "./components/StatusBar";
+import { api } from "./lib/api";
+import { NAV_ITEMS, type ViewId } from "./lib/nav";
+import type { AppInfo, IndexStats, OllamaStatus } from "./lib/types";
+import ComingSoonView from "./views/ComingSoonView";
+import DrivesView from "./views/DrivesView";
+
+const OLLAMA_POLL_MS = 30_000;
+
+export default function App() {
+  const [view, setView] = useState<ViewId>("drives");
+  const [info, setInfo] = useState<AppInfo | null>(null);
+  const [stats, setStats] = useState<IndexStats | null>(null);
+  const [ollama, setOllama] = useState<OllamaStatus | null>(null);
+
+  const refreshStats = useCallback(() => {
+    api.indexStats().then(setStats).catch(() => setStats(null));
+  }, []);
+
+  const refreshOllama = useCallback(() => {
+    api
+      .checkOllama()
+      .then(setOllama)
+      .catch(() => setOllama({ connected: false, url: "http://localhost:11434", version: null }));
+  }, []);
+
+  useEffect(() => {
+    api.appInfo().then(setInfo).catch(() => setInfo(null));
+    refreshStats();
+    refreshOllama();
+    const t = window.setInterval(refreshOllama, OLLAMA_POLL_MS);
+    return () => window.clearInterval(t);
+  }, [refreshStats, refreshOllama]);
+
+  const item = NAV_ITEMS.find((n) => n.id === view)!;
+
+  return (
+    <div className="flex h-full">
+      <Sidebar active={view} onSelect={setView} info={info} />
+      <div className="flex min-w-0 flex-1 flex-col bg-[radial-gradient(ellipse_at_top_right,rgba(255,107,43,0.06),transparent_55%)]">
+        <StatusBar
+          title={`${item.number}. ${item.label}`}
+          stats={stats}
+          ollama={ollama}
+          onRefresh={() => {
+            refreshStats();
+            refreshOllama();
+          }}
+        />
+        <main className="min-h-0 flex-1 overflow-y-auto">
+          {view === "drives" ? <DrivesView onRootsChanged={refreshStats} /> : <ComingSoonView item={item} />}
+        </main>
+      </div>
+    </div>
+  );
+}
