@@ -180,3 +180,114 @@ export interface ScanErrorRow {
   path: string;
   message: string;
 }
+
+// ---------------------------------------------------------------------------
+// Duplicates (Phase 3)
+// ---------------------------------------------------------------------------
+
+export type DedupeStage = "SIZE" | "PARTIAL" | "FULL" | "RESOLVE";
+export type DuplicateAction = "SKIP" | "QUARANTINE" | "HARDLINK";
+
+export interface DedupeProgress {
+  stage: DedupeStage;
+  paused: boolean;
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  candidates: number;
+  errors: number;
+  currentPath: string;
+  elapsedMs: number;
+  etaMs: number | null;
+}
+
+export interface HashFailure {
+  path: string;
+  message: string;
+}
+
+export interface DedupeFinished {
+  cancelled: boolean;
+  failed: string | null;
+  finishedAt: number;
+  durationMs: number;
+  candidates: number;
+  partialHashed: number;
+  fullHashed: number;
+  bytesRead: number;
+  groups: number;
+  duplicateFiles: number;
+  reclaimableBytes: number;
+  errorCount: number;
+  errors: HashFailure[];
+}
+
+export interface DedupeStatus {
+  running: boolean;
+  paused: boolean;
+  lastProgress: DedupeProgress | null;
+}
+
+export interface RootDuplicates {
+  rootId: number;
+  displayName: string;
+  role: RootRole;
+  totalFiles: number;
+  totalBytes: number;
+  duplicateFiles: number;
+  duplicateBytes: number;
+  hashedFiles: number;
+}
+
+export interface DuplicateSummary {
+  groups: number;
+  duplicateFiles: number;
+  reclaimableBytes: number;
+  crossRootGroups: number;
+  crossRootBytes: number;
+  roots: RootDuplicates[];
+  action: DuplicateAction;
+  lastRun: DedupeFinished | null;
+}
+
+export interface DuplicateFile {
+  id: number;
+  rootId: number;
+  rootName: string;
+  role: RootRole;
+  priority: number;
+  path: string;
+  modifiedAt: number | null;
+  isKeeper: boolean;
+  keeperChosenByUser: boolean;
+}
+
+export interface DuplicateGroup {
+  sha256: string;
+  sizeBytes: number;
+  fileCount: number;
+  rootCount: number;
+  wastedBytes: number;
+  files: DuplicateFile[];
+}
+
+export interface GroupPage {
+  total: number;
+  groups: DuplicateGroup[];
+}
+
+export interface GroupFilter {
+  crossRootOnly?: boolean;
+  rootId?: number | null;
+  search?: string | null;
+  minSize?: number;
+  offset?: number;
+  limit?: number;
+}
+
+export interface ResolveResult {
+  groups: number;
+  duplicateFiles: number;
+  reclaimableBytes: number;
+}

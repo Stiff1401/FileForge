@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import StatusBar from "./components/StatusBar";
+import { useDedupe } from "./hooks/useDedupe";
 import { useScan } from "./hooks/useScan";
 import { api } from "./lib/api";
 import { NAV_ITEMS, type ViewId } from "./lib/nav";
 import type { AppInfo, IndexStats, OllamaStatus } from "./lib/types";
 import ComingSoonView from "./views/ComingSoonView";
 import DrivesView from "./views/DrivesView";
+import DuplicatesView from "./views/DuplicatesView";
 import TreeSizeView from "./views/TreeSizeView";
 
 const OLLAMA_POLL_MS = 30_000;
@@ -37,6 +39,7 @@ export default function App() {
   }, [refreshStats, refreshOllama]);
 
   const scan = useScan(refreshStats);
+  const dedupe = useDedupe(refreshStats);
 
   const item = NAV_ITEMS.find((n) => n.id === view)!;
 
@@ -58,6 +61,14 @@ export default function App() {
             <DrivesView onRootsChanged={refreshStats} scan={scan} />
           ) : view === "treesize" ? (
             <TreeSizeView version={scan.version} onGoToScan={() => setView("drives")} />
+          ) : view === "duplicates" ? (
+            <DuplicatesView
+              dedupe={dedupe}
+              scanVersion={scan.version}
+              scanRunning={scan.running}
+              onGoToScan={() => setView("drives")}
+              onChanged={refreshStats}
+            />
           ) : (
             <ComingSoonView item={item} />
           )}

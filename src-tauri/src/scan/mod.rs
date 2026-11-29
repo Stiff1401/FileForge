@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter};
 use crate::db::roots::{self, Root};
 use crate::db::Database;
 use crate::error::{AppError, AppResult};
+use crate::jobs::JobLock;
 use crate::paths::{normalize_root_path, walk_path};
 use walker::{Control, WalkOutcome};
 
@@ -95,8 +96,8 @@ pub struct ScanStatus {
     pub last_progress: Option<ScanProgress>,
 }
 
-#[derive(Default)]
 pub struct ScanManager {
+    jobs: Arc<JobLock>,
     running: AtomicBool,
     paused: AtomicBool,
     cancel: AtomicBool,
@@ -104,6 +105,16 @@ pub struct ScanManager {
 }
 
 impl ScanManager {
+    pub fn new(jobs: Arc<JobLock>) -> Self {
+        Self {
+            jobs,
+            running: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            last_progress: Mutex::new(None),
+        }
+    }
+
     pub fn status(&self) -> ScanStatus {
         ScanStatus {
             running: self.running.load(Ordering::SeqCst),
@@ -149,6 +160,13 @@ impl ScanManager {
         {
             return Err(AppError::Validation("Es läuft bereits ein Scan.".into()));
         }
+        let guard = match self.jobs.try_begin("Scan") {
+            Ok(g) => g,
+            Err(e) => {
+                self.running.store(false, Ordering::SeqCst);
+                return Err(e);
+            }
+        };
         self.cancel.store(false, Ordering::SeqCst);
         self.paused.store(false, Ordering::SeqCst);
         if let Ok(mut g) = self.last_progress.lock() {
@@ -163,6 +181,7 @@ impl ScanManager {
                 let finished = manager.run(&app, &db, &roots_for_thread);
                 manager.running.store(false, Ordering::SeqCst);
                 manager.paused.store(false, Ordering::SeqCst);
+                drop(guard);
                 let _ = app.emit(EVENT_FINISHED, finished);
             })
             .map_err(|e| {

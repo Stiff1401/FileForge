@@ -1,6 +1,8 @@
 //! Writes a finished walk into SQLite, replacing the previous index of that
 //! root in a single transaction. If anything fails, the old index stays.
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection};
 
 use super::walker::WalkResult;
@@ -20,6 +22,10 @@ fn now_unix() -> i64 {
 /// Replaces all `directories`/`files`/`scan_errors` rows of `root_id` with
 /// `result` and records the scan summary on the root.
 ///
+/// Hashes of files whose size and modification time are unchanged are
+/// carried over, so the duplicate search does not read them again. The
+/// duplicate groups are re-resolved afterwards.
+///
 /// `on_rows` is called with the number of rows written so far so the UI can
 /// show progress while large indexes are saved.
 pub fn replace_root_index(
@@ -34,7 +40,20 @@ pub fn replace_root_index(
     }
     let tx = conn.transaction()?;
 
-    // Remove the old index. Files first: they reference directories.
+    // (size, mtime) → (partial, sha256) of the previous index.
+    type Cached = (i64, Option<i64>, Option<String>, Option<String>);
+    let cached: HashMap<String, Cached> = {
+        let mut stmt = tx.prepare(
+            "SELECT path, size_bytes, modified_at, partial_hash, sha256_hash FROM files
+             WHERE root_id = ?1 AND partial_hash IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([root_id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?;
+        rows.collect::<Result<_, _>>()?
+    };
+
+    // Remove the old index. Duplicate links into it first, then files
+    // (they reference directories).
+    crate::db::duplicates::detach_root(&tx, root_id)?;
     tx.execute("DELETE FROM files WHERE root_id = ?1", [root_id])?;
     tx.execute("DELETE FROM directories WHERE root_id = ?1", [root_id])?;
     tx.execute("DELETE FROM scan_errors WHERE root_id = ?1", [root_id])?;
@@ -69,19 +88,26 @@ pub fn replace_root_index(
 
         let mut ins_file = tx.prepare(
             "INSERT INTO files
-                (root_id, dir_id, path, filename, extension, size_bytes, modified_at, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                (root_id, dir_id, path, filename, extension, size_bytes, modified_at, created_at, partial_hash, sha256_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )?;
         for f in &result.files {
+            let size = to_i64(f.size);
+            let (partial, sha) = match cached.get(&f.path) {
+                Some((s, m, p, h)) if *s == size && *m == f.modified && f.modified.is_some() => (p.as_deref(), h.as_deref()),
+                _ => (None, None),
+            };
             ins_file.execute(params![
                 root_id,
                 dir_ids[f.dir],
                 f.path,
                 f.filename,
                 f.extension,
-                to_i64(f.size),
+                size,
                 f.modified,
                 f.created,
+                partial,
+                sha,
             ])?;
             written += 1;
             if written % 20_000 == 0 {
@@ -110,6 +136,7 @@ pub fn replace_root_index(
     )?;
     tx.commit()?;
     on_rows(written);
+    crate::db::duplicates::resolve_all(conn)?;
     Ok(())
 }
 
@@ -166,6 +193,27 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             assert_eq!((files, bytes), (2, 12));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn rescan_keeps_hashes_of_unchanged_files() {
+        let db = Database::open_in_memory().unwrap();
+        db.with_conn(|c| {
+            let root = roots::add_source(c, "D:\\A", None)?;
+            replace_root_index(c, root.id, &sample(), 1, |_| {})?;
+            c.execute("UPDATE files SET partial_hash = 'p', sha256_hash = 's'", [])?;
+            let mut changed = sample();
+            changed.files[1].modified = Some(21); // y.jpg was edited
+            replace_root_index(c, root.id, &changed, 1, |_| {})?;
+            let hashes: Vec<(String, Option<String>)> = {
+                let mut st = c.prepare("SELECT filename, sha256_hash FROM files ORDER BY filename")?;
+                let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                rows.collect::<Result<_, _>>()?
+            };
+            assert_eq!(hashes, vec![("x.txt".into(), Some("s".into())), ("y.jpg".into(), None)]);
             Ok(())
         })
         .unwrap();

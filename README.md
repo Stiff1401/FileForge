@@ -6,6 +6,7 @@ Lokale Windows-Desktop-App (Tauri v2 + React) für Speicheranalyse, laufwerksüb
 
 - **Phase 1 – Grundgerüst & Speicher:** Tauri-v2-Projekt, SQLite-Index (`fileforge.db`, WAL) mit Schema-Migrationen, CRUD für Quellen/Ziel (`roots`), Dark-Shell mit Sidebar und Statusleiste, Ansicht „1. Laufwerke & Scan“.
 - **Phase 2 – Scanner & TreeSize:** paralleler Scanner (jwalk + rayon) mit Live-Fortschritt, Pause und Abbruch; Ordnergrößen bottom-up im Index; Ansicht „2. TreeSize Analyse“ mit Ring-Diagramm, Treemap, Baumtabelle und den 100 größten Dateien; Rechtsklick „Im Explorer zeigen“ und „Von Konsolidierung ausschließen“.
+- **Phase 3 – Duplikatsuche:** 3-Stufen-Pipeline (gleiche Größe → blake3 über Anfang/Ende → SHA-256) mit Fortschritt, Pause und Abbruch; Auswahl der zu behaltenden Kopie (Ziel-Tresor > Quellen-Priorität > ältestes Datum, manuell überschreibbar); Hashes bleiben bei Neu-Scans erhalten, solange Größe und Änderungsdatum gleich sind; Ansicht „3. Duplikate“ mit Kennzahlen, Ersparnis je Laufwerk, Gruppenliste und Export `duplicates_report.csv`.
 
 ## Entwickeln
 
@@ -30,7 +31,13 @@ Scan-Geschwindigkeit an einem echten Ordner messen:
 cd src-tauri; $env:FF_PERF_DIR="D:\"; cargo test --release perf -- --ignored --nocapture
 ```
 
-Die Index-Datenbank liegt unter `%APPDATA%\de.stiff1401.fileforge\fileforge.db`. FileForge liest beim Scan nur Dateiinformationen und verändert oder löscht keine Dateien auf den Laufwerken.
+Duplikatsuche an echten Ordnern messen (Ordner dürfen sich nicht überlappen):
+
+```powershell
+cd src-tauri; $env:FF_PERF_DIRS="D:\BackUp1;E:\BackUp2"; cargo test --release dedupe_real -- --ignored --nocapture
+```
+
+Die Index-Datenbank liegt unter `%APPDATA%\de.stiff1401.fileforge\fileforge.db`. FileForge liest beim Scan nur Dateiinformationen, die Duplikatsuche öffnet Dateien nur zum Lesen. Es werden keine Dateien auf den Laufwerken verändert oder gelöscht.
 
 ## Aufbau
 
@@ -38,12 +45,14 @@ Die Index-Datenbank liegt unter `%APPDATA%\de.stiff1401.fileforge\fileforge.db`.
 src/                    React-Frontend
   components/           Sidebar, Statusleiste, Karten, Eingabeleiste
   components/treesize/  Ring-Diagramm, Treemap, Baumtabelle, Top 100, Kontextmenü
-  hooks/                useScan (Scan-Events), useElementSize
-  views/                DrivesView (1), TreeSizeView (2), Platzhalter für Phase 3–5
+  hooks/                useScan, useDedupe (Events), useElementSize
+  views/                DrivesView (1), TreeSizeView (2), DuplicatesView (3), Platzhalter für Phase 4–5
   lib/                  Typisierte Tauri-Aufrufe, Formatierung, Navigation
 src-tauri/src/
-  db/                   SQLite: Verbindung + Migrationen, roots-CRUD, Statistik, TreeSize-Abfragen
+  db/                   SQLite: Verbindung + Migrationen, roots-CRUD, Statistik, TreeSize-Abfragen, Duplikatgruppen, Einstellungen
   scan/                 Paralleler Walker, Speichern in SQLite, Scan-Steuerung + Events
+  dedupe/               Hashing (blake3/SHA-256) und Duplikat-Pipeline + Events
+  jobs.rs               Sperre: immer nur ein Scan oder eine Duplikatsuche gleichzeitig
   paths.rs              Normalisierung von Laufwerks-, UNC- und \\?\-Pfaden
   fs_probe.rs           Erreichbarkeit + freier Speicher (mit Timeout für Netzwerkpfade)
   volumes.rs            Erkannte Laufwerke

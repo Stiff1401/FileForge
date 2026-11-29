@@ -1,16 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
   AppError,
   AppInfo,
   ChartNode,
   Crumb,
+  DedupeStatus,
   DirListing,
+  DuplicateAction,
+  DuplicateSummary,
+  GroupFilter,
+  GroupPage,
   IndexStats,
   LargeFile,
   OllamaStatus,
   PathInspection,
+  ResolveResult,
   Root,
   ScanErrorRow,
   ScannedRoot,
@@ -58,6 +64,19 @@ export const api = {
   fileDir: (fileId: number) => invoke<number>("get_file_dir", { fileId }),
   setExcluded: (path: string, isDir: boolean, excluded: boolean) => invoke<void>("set_excluded", { path, isDir, excluded }),
   listExclusions: () => invoke<string[]>("list_exclusions"),
+
+  // Duplicates
+  startDedupe: (minSizeBytes?: number) => invoke<void>("start_dedupe", { minSizeBytes: minSizeBytes ?? null }),
+  pauseDedupe: () => invoke<void>("pause_dedupe"),
+  resumeDedupe: () => invoke<void>("resume_dedupe"),
+  cancelDedupe: () => invoke<void>("cancel_dedupe"),
+  dedupeStatus: () => invoke<DedupeStatus>("get_dedupe_status"),
+  duplicateSummary: () => invoke<DuplicateSummary>("get_duplicate_summary"),
+  duplicateGroups: (filter: GroupFilter) => invoke<GroupPage>("list_duplicate_groups", { filter }),
+  setKeeper: (fileId: number) => invoke<ResolveResult>("set_duplicate_keeper", { fileId }),
+  resetKeeper: (sha256: string) => invoke<ResolveResult>("reset_duplicate_keeper", { sha256 }),
+  exportDuplicatesCsv: (path: string) => invoke<number>("export_duplicates_csv", { path }),
+  setDuplicateAction: (action: DuplicateAction) => invoke<void>("set_duplicate_action", { action }),
 };
 
 /** Opens Explorer with the item selected. */
@@ -69,4 +88,14 @@ export function revealInExplorer(path: string): Promise<void> {
 export async function pickFolder(title: string): Promise<string | null> {
   const selected = await open({ directory: true, multiple: false, title });
   return typeof selected === "string" ? selected : null;
+}
+
+/** Native save dialog for the duplicate report. Returns null when cancelled. */
+export async function pickCsvTarget(defaultName: string): Promise<string | null> {
+  const selected = await save({
+    title: "Duplikat-Bericht speichern",
+    defaultPath: defaultName,
+    filters: [{ name: "CSV", extensions: ["csv"] }],
+  });
+  return selected ?? null;
 }

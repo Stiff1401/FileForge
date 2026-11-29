@@ -11,6 +11,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 
+use crate::db::duplicates;
 use crate::error::{AppError, AppResult};
 use crate::paths::{default_label, normalize_root_path, paths_overlap, NormalizedPath, PathKind};
 
@@ -169,6 +170,7 @@ pub fn set_target(conn: &mut Connection, path: &str, label: Option<String>) -> A
         .optional()?;
     ensure_no_overlap(&tx, &normalized, existing)?;
     if let Some(old) = existing {
+        duplicates::detach_root(&tx, old)?;
         tx.execute("DELETE FROM roots WHERE id = ?1", [old])?;
     }
     tx.execute(
@@ -177,6 +179,9 @@ pub fn set_target(conn: &mut Connection, path: &str, label: Option<String>) -> A
     )?;
     let id = tx.last_insert_rowid();
     tx.commit()?;
+    if existing.is_some() {
+        duplicates::resolve_all(conn)?;
+    }
     get_root(conn, id)
 }
 
@@ -193,12 +198,15 @@ pub fn update_label(conn: &Connection, id: i64, label: Option<String>) -> AppRes
 /// priorities stay contiguous. Files on disk are never touched.
 pub fn remove_root(conn: &mut Connection, id: i64) -> AppResult<()> {
     let tx = conn.transaction()?;
+    duplicates::detach_root(&tx, id)?;
     let changed = tx.execute("DELETE FROM roots WHERE id = ?1", [id])?;
     if changed == 0 {
         return Err(AppError::NotFound(format!("Stammpfad #{id} existiert nicht.")));
     }
     renumber_sources(&tx)?;
     tx.commit()?;
+    // Copies that were duplicates of the removed root's files get a new keeper.
+    duplicates::resolve_all(conn)?;
     Ok(())
 }
 
@@ -235,6 +243,8 @@ pub fn reorder_sources(conn: &mut Connection, ordered_ids: &[i64]) -> AppResult<
         tx.execute("UPDATE roots SET priority = ?1 WHERE id = ?2", params![idx as i64 + 1, id])?;
     }
     tx.commit()?;
+    // Priority decides which copy of a duplicate is kept.
+    duplicates::resolve_all(conn)?;
     list_roots(conn)
 }
 

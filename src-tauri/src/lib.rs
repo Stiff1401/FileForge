@@ -2,8 +2,10 @@
 
 mod commands;
 mod db;
+mod dedupe;
 mod error;
 mod fs_probe;
+mod jobs;
 mod ollama;
 mod paths;
 mod scan;
@@ -31,11 +33,13 @@ pub fn run() {
             let http = reqwest::Client::builder()
                 .user_agent(concat!("FileForge/", env!("CARGO_PKG_VERSION")))
                 .build()?;
+            let jobs = Arc::new(jobs::JobLock::default());
             app.manage(AppState {
                 db: Arc::new(db),
                 db_path,
                 http,
-                scans: Arc::new(scan::ScanManager::default()),
+                scans: Arc::new(scan::ScanManager::new(Arc::clone(&jobs))),
+                dedupe: Arc::new(dedupe::DedupeManager::new(jobs)),
             });
             Ok(())
         })
@@ -65,6 +69,17 @@ pub fn run() {
             commands::set_excluded,
             commands::list_exclusions,
             commands::list_scan_errors,
+            commands::start_dedupe,
+            commands::pause_dedupe,
+            commands::resume_dedupe,
+            commands::cancel_dedupe,
+            commands::get_dedupe_status,
+            commands::get_duplicate_summary,
+            commands::list_duplicate_groups,
+            commands::set_duplicate_keeper,
+            commands::reset_duplicate_keeper,
+            commands::export_duplicates_csv,
+            commands::set_duplicate_action,
         ])
         .run(tauri::generate_context!())
         .expect("FileForge konnte nicht gestartet werden");
