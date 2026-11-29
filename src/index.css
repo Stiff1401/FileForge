@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #121212;
+  --color-ink-deep: #0d0d0f;
+  --color-panel: #1a1d24;
+  --color-panel-hi: #20242d;
+  --color-line: #252a34;
+  --color-line-hi: #333a47;
+  --color-forge: #ff6b2b;
+  --color-forge-soft: #ff8a55;
+  --color-cyan: #00d4ff;
+  --color-muted: #8a93a6;
+  --color-dim: #5c6475;
+  --color-ok: #3ddc97;
+  --color-warn: #ffc247;
+  --color-bad: #ff4d5e;
+
+  --font-sans: "Century Gothic", "CenturyGothic", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-ink);
+    color: #e6e9ef;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+  input,
+  textarea {
+    user-select: text;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--color-forge) 40%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-cyan);
+    outline-offset: 2px;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-line-hi);
+    border-radius: 999px;
+    border: 2px solid var(--color-ink);
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@utility forge-glow {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-forge) 55%, transparent),
+    0 8px 30px -8px color-mix(in srgb, var(--color-forge) 45%, transparent);
+}
+
+@utility cyan-glow {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-cyan) 50%, transparent),
+    0 8px 30px -8px color-mix(in srgb, var(--color-cyan) 40%, transparent);
+}
