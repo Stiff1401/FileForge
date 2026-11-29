@@ -1,14 +1,17 @@
-import { Archive, Info, Loader2, Pause, Play, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { Archive, Info, Loader2, RefreshCw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import AddPathBar from "../components/AddPathBar";
 import RootCard from "../components/RootCard";
+import ScanPanel from "../components/ScanPanel";
 import VolumeCard from "../components/VolumeCard";
+import type { ScanController } from "../hooks/useScan";
 import { api, errorMessage } from "../lib/api";
-import type { PathInspection, Root, Volume } from "../lib/types";
+import type { PathInspection, Root, ScannedRoot, Volume } from "../lib/types";
 
 interface Props {
   /** Called after any change to the roots, so the status bar can refresh. */
   onRootsChanged: () => void;
+  scan: ScanController;
 }
 
 function samePath(a: string, b: string) {
@@ -31,13 +34,14 @@ function Section({ title, subtitle, action, children }: { title: string; subtitl
   );
 }
 
-export default function DrivesView({ onRootsChanged }: Props) {
+export default function DrivesView({ onRootsChanged, scan }: Props) {
   const [roots, setRoots] = useState<Root[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [volumes, setVolumes] = useState<Volume[] | null>(null);
   const [inspections, setInspections] = useState<Record<string, PathInspection>>({});
   const [banner, setBanner] = useState<string | null>(null);
   const [changingTarget, setChangingTarget] = useState(false);
+  const [scanInfo, setScanInfo] = useState<Record<number, ScannedRoot>>({});
 
   // Drag-to-reorder state: the live order while dragging, committed on drop.
   const [dragOrder, setDragOrder] = useState<number[] | null>(null);
@@ -77,8 +81,9 @@ export default function DrivesView({ onRootsChanged }: Props) {
 
   const loadRoots = useCallback(async () => {
     try {
-      const list = await api.listRoots();
+      const [list, scanned] = await Promise.all([api.listRoots(), api.scannedRoots()]);
       setRoots(list);
+      setScanInfo(Object.fromEntries(scanned.map((s) => [s.rootId, s])));
       setLoaded(true);
       return list;
     } catch (err) {
@@ -108,6 +113,20 @@ export default function DrivesView({ onRootsChanged }: Props) {
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
+
+  // Reload scan results on each root card after a scan finishes.
+  useEffect(() => {
+    if (scan.version > 0) void loadRoots();
+  }, [scan.version, loadRoots]);
+
+  async function scanOne(rootId: number) {
+    setBanner(null);
+    try {
+      await scan.start([rootId]);
+    } catch (err) {
+      setBanner(errorMessage(err));
+    }
+  }
 
   /** Runs a mutation, reloads the list and probes newly added paths. */
   async function mutate(action: () => Promise<unknown>) {
@@ -186,7 +205,6 @@ export default function DrivesView({ onRootsChanged }: Props) {
 
   const onlineSources = sources.filter((s) => inspections[s.path]?.status === "OK").length;
   const targetOnline = target ? inspections[target.path]?.status === "OK" : false;
-  const ready = sources.length > 0 && !!target;
 
   return (
     <div className="mx-auto max-w-6xl px-8 py-8">
@@ -227,6 +245,9 @@ export default function DrivesView({ onRootsChanged }: Props) {
               canMoveDown={i < orderedSources.length - 1}
               drag={sources.length > 1 ? dragHandlers(root) : undefined}
               removeHint="Entfernt die Quelle und ihren Index aus FileForge. Dateien auf dem Laufwerk bleiben unberührt."
+              scanInfo={scanInfo[root.id]}
+              onScan={() => void scanOne(root.id)}
+              scanDisabled={scan.running}
             />
           ))}
           <AddPathBar mode="SOURCE" onSubmit={(path, label) => mutate(() => api.addSource(path, label))} />
@@ -242,6 +263,9 @@ export default function DrivesView({ onRootsChanged }: Props) {
               onRename={(label) => mutate(() => api.updateLabel(target.id, label))}
               onRemove={() => mutate(() => api.removeRoot(target.id))}
               removeHint="Entfernt den Ziel-Tresor aus FileForge. Dateien bleiben unberührt."
+              scanInfo={scanInfo[target.id]}
+              onScan={() => void scanOne(target.id)}
+              scanDisabled={scan.running}
             />
             <button
               type="button"
@@ -306,37 +330,17 @@ export default function DrivesView({ onRootsChanged }: Props) {
         )}
       </Section>
 
-      <Section title="Scan">
-        <div className="flex flex-wrap items-center gap-6 rounded-2xl border border-line bg-panel p-5">
-          <div className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm">
-            <div className="flex items-center gap-2 text-white">
-              <ShieldCheck size={16} className={ready ? "text-ok" : "text-dim"} />
-              {ready ? "Bereit für den Scan" : "Mindestens eine Quelle und ein Ziel festlegen"}
-            </div>
-            <div className="font-mono text-xs text-muted">
-              {sources.length} Quelle(n), {onlineSources} online · Ziel {target ? (targetOnline ? "online" : "nicht erreichbar") : "fehlt"}
-            </div>
-            <div className="text-xs text-dim">Der parallele Scanner mit Live-Fortschritt kommt in Phase 2. Es werden nie Dateien verändert.</div>
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled
-              title="Verfügbar ab Phase 2"
-              className="flex items-center gap-2 rounded-xl bg-forge px-5 py-2.5 text-sm font-semibold text-ink forge-glow disabled:cursor-not-allowed disabled:opacity-35 disabled:shadow-none"
-            >
-              <Play size={16} /> Scan starten
-            </button>
-            <button
-              type="button"
-              disabled
-              title="Verfügbar ab Phase 2"
-              className="flex items-center gap-2 rounded-xl border border-line-hi px-4 py-2.5 text-sm text-muted disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <Pause size={16} /> Pause
-            </button>
-          </div>
-        </div>
+      <Section
+        title="Scan"
+        subtitle="Liest alle Quellen und den Ziel-Tresor parallel ein. Danach sind TreeSize und Duplikatsuche sofort aus dem Index verfügbar."
+      >
+        <ScanPanel
+          scan={scan}
+          ready={sources.length > 0}
+          readinessText={`${sources.length} Quelle(n), ${onlineSources} online · Ziel ${
+            target ? (targetOnline ? "online" : "nicht erreichbar") : "fehlt"
+          }`}
+        />
       </Section>
     </div>
   );

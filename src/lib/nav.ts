@@ -1,5 +1,8 @@
 import { Copy, FolderTree, HardDrive, ListChecks, PlayCircle, type LucideIcon } from "lucide-react";
 
+/** Highest roadmap phase that is implemented. */
+export const BUILT_PHASE = 2;
+
 export type ViewId = "drives" | "treesize" | "duplicates" | "rules" | "preview";
 
 export interface NavItem {

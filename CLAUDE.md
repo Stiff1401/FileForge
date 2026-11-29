@@ -155,7 +155,7 @@ CREATE TABLE migration_items (
 );
 ```
 
-> Implementation note (Phase 1): the authoritative schema lives in `src-tauri/src/db/schema.sql` and is versioned via `PRAGMA user_version`. It matches the schema above; `percent_of_parent` (Module A) is computed at query time from `total_size_bytes`. Later phases add their tables (`transaction_log`, etc.) as new migrations.
+> Implementation note: the authoritative schema lives in `src-tauri/src/db/` (`schema.sql` = migration 1, `migration_002.sql`, …) and is versioned via `PRAGMA user_version`. Migration 1 matches the schema above; `percent_of_parent` (Module A) is computed at query time from `total_size_bytes`. Migration 2 (Phase 2) adds `directories.modified_at`/`depth`, scan bookkeeping columns on `roots`, `exclusions` (path-keyed, survive rescans) and `scan_errors`. Later phases add their tables (`transaction_log`, etc.) as new migrations.
 
 ---
 

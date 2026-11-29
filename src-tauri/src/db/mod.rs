@@ -3,6 +3,7 @@
 
 pub mod roots;
 pub mod stats;
+pub mod tree;
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -12,7 +13,7 @@ use rusqlite::Connection;
 use crate::error::{AppError, AppResult};
 
 /// Ordered list of migrations. Index `i` brings the schema to version `i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migration_002.sql")];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -131,7 +132,15 @@ mod tests {
             .unwrap();
         assert_eq!(
             names,
-            ["directories", "files", "migration_items", "migration_runs", "roots"]
+            [
+                "directories",
+                "exclusions",
+                "files",
+                "migration_items",
+                "migration_runs",
+                "roots",
+                "scan_errors"
+            ]
         );
     }
 }
