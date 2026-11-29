@@ -149,3 +149,20 @@ mod tests {
         assert!(matches!(full_sha256(&p, 5, &yes, |_| {}), Err(HashError::Cancelled)));
     }
 }
+
+#[cfg(test)]
+mod bench {
+    /// `cargo test hash_throughput -- --ignored --nocapture` (debug) vs `--release`.
+    #[test]
+    #[ignore]
+    fn hash_throughput() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("big.bin");
+        let data: Vec<u8> = (0..256u32 * 1024 * 1024 / 4).flat_map(|i| i.to_le_bytes()).collect();
+        std::fs::write(&p, &data).unwrap();
+        let t = std::time::Instant::now();
+        super::full_sha256(&p, data.len() as u64, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        let s = t.elapsed().as_secs_f64();
+        println!("SHA-256: {:.0} MB/s", data.len() as f64 / s / 1e6);
+    }
+}

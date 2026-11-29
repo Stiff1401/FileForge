@@ -40,3 +40,9 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+# `tauri dev` builds in debug mode. Optimise the dependencies anyway: unoptimised
+# sha2/blake3/SQLite hash and query several times slower, which made the
+# duplicate search CPU-bound in dev. Only the first dev build gets slower.
+[profile.dev.package."*"]
+opt-level = 3
