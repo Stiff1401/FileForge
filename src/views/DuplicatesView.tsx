@@ -199,6 +199,7 @@ function RunPanel({
                 <span className="min-w-0 flex-1 truncate" title={p?.currentPath}>
                   {p?.currentPath || " "}
                 </span>
+                {p && p.bytesPerSec > 0 && <span className="shrink-0">{formatBytes(p.bytesPerSec)}/s</span>}
                 {p?.etaMs != null && <span className="shrink-0">noch ca. {formatDuration(p.etaMs)}</span>}
                 {p && p.errors > 0 && <span className="shrink-0 text-warn">{formatCount(p.errors)} Fehler</span>}
               </div>
@@ -457,13 +458,16 @@ export default function DuplicatesView({ dedupe, scanVersion, scanRunning, onGoT
 
   const filter: GroupFilter = { crossRootOnly: crossOnly, rootId: rootFilter, search: debounced || null, minSize, limit: PAGE };
 
+  // Interim groups published during the SHA-256 stage.
+  const interim = dedupe.running ? (dedupe.progress?.resultsVersion ?? 0) : 0;
+
   // Summary: on mount, after scans, runs and keeper changes.
   useEffect(() => {
     api
       .duplicateSummary()
       .then(setSummary)
       .catch((err) => setError(errorMessage(err)));
-  }, [scanVersion, dedupe.version, reload]);
+  }, [scanVersion, dedupe.version, reload, interim]);
 
   // First page whenever the filter or data changes.
   useEffect(() => {
@@ -480,7 +484,7 @@ export default function DuplicatesView({ dedupe, scanVersion, scanRunning, onGoT
       .catch((err) => id === requestId.current && setError(errorMessage(err)))
       .finally(() => id === requestId.current && setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crossOnly, rootFilter, debounced, minSize, scanVersion, dedupe.version, reload]);
+  }, [crossOnly, rootFilter, debounced, minSize, scanVersion, dedupe.version, reload, interim]);
 
   const loadMore = useCallback(() => {
     if (loading || groups.length >= total) return;
@@ -703,7 +707,9 @@ export default function DuplicatesView({ dedupe, scanVersion, scanRunning, onGoT
             <div className="rounded-xl border border-dashed border-line-hi p-10 text-center text-sm text-muted">
               {filtered
                 ? "Keine Gruppe passt zu den Filtern."
-                : summary?.lastRun
+                : dedupe.running
+                  ? "Die Suche läuft. Bestätigte Gruppen erscheinen hier nach und nach, die größten zuerst."
+                  : summary?.lastRun
                   ? "Keine Duplikate gefunden."
                   : "Noch keine Duplikatsuche gelaufen. Starte sie oben."}
             </div>

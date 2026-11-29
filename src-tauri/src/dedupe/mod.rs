@@ -37,6 +37,8 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 const PARTIAL_BATCH: usize = 1024;
 const FULL_BATCH: usize = 64;
 const MAX_ERRORS: usize = 500;
+/// How often interim duplicate groups are resolved during stage 3.
+const INTERIM_RESOLVE: Duration = Duration::from_secs(90);
 
 /// Progress sink (the Tauri event emitter in the app, a collector in tests).
 /// Writes one batch of (file id, hash) results.
@@ -69,6 +71,11 @@ pub struct DedupeProgress {
     pub current_path: String,
     pub elapsed_ms: u64,
     pub eta_ms: Option<u64>,
+    /// Read throughput of the current stage in bytes per second.
+    pub bytes_per_sec: u64,
+    /// Increments each time interim groups were resolved during the run, so
+    /// the view can reload and show results while hashing continues.
+    pub results_version: u64,
 }
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
@@ -111,6 +118,7 @@ struct Counters {
     bytes_done: AtomicU64,
     errors: AtomicU64,
     current: Mutex<String>,
+    results_version: AtomicU64,
     failures: Mutex<Vec<HashFailure>>,
     stage_started: Mutex<Instant>,
 }
@@ -122,6 +130,7 @@ impl Counters {
             bytes_done: AtomicU64::new(0),
             errors: AtomicU64::new(0),
             current: Mutex::new(String::new()),
+            results_version: AtomicU64::new(0),
             failures: Mutex::new(Vec::new()),
             stage_started: Mutex::new(Instant::now()),
         }
@@ -441,6 +450,7 @@ impl DedupeManager {
 
             let mut buffer: Vec<(i64, String)> = Vec::with_capacity(batch);
             let mut result: AppResult<()> = Ok(());
+            let mut last_resolve = Instant::now();
             for item in rx.iter() {
                 buffer.push(item);
                 if buffer.len() >= batch {
@@ -451,6 +461,14 @@ impl DedupeManager {
                         break;
                     }
                     buffer.clear();
+                    // During the long SHA-256 stage, publish interim groups so
+                    // results show up while the rest is still being read.
+                    if stage == DedupeStage::Full && last_resolve.elapsed() >= INTERIM_RESOLVE {
+                        if db.with_conn(duplicates::resolve_all).is_ok() {
+                            counters.results_version.fetch_add(1, Ordering::Relaxed);
+                        }
+                        last_resolve = Instant::now();
+                    }
                 }
             }
             if result.is_ok() && !buffer.is_empty() {
@@ -487,6 +505,11 @@ impl DedupeManager {
             current_path: c.current.lock().map(|s| s.clone()).unwrap_or_default(),
             elapsed_ms: elapsed.as_millis() as u64,
             eta_ms: stage_eta(bytes_done, bytes_total, c.stage_elapsed()),
+            bytes_per_sec: {
+                let secs = c.stage_elapsed().as_secs_f64();
+                if secs > 1.0 { (bytes_done as f64 / secs) as u64 } else { 0 }
+            },
+            results_version: c.results_version.load(Ordering::Relaxed),
         }
     }
 

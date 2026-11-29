@@ -200,6 +200,8 @@ export interface DedupeProgress {
   currentPath: string;
   elapsedMs: number;
   etaMs: number | null;
+  bytesPerSec: number;
+  resultsVersion: number;
 }
 
 export interface HashFailure {

@@ -106,7 +106,10 @@ pub fn partial_collisions(conn: &Connection, min_size: u64) -> AppResult<Vec<Can
                GROUP BY size_bytes, partial_hash HAVING COUNT(*) > 1) g
            ON g.size_bytes = f.size_bytes AND g.partial_hash = f.partial_hash
          WHERE f.sha256_hash IS NULL
-         ORDER BY f.root_id, f.path",
+         -- Copies of the same content are hashed at about the same time on
+         -- every drive, so groups complete (and show up) continuously, and
+         -- the largest savings come first.
+         ORDER BY f.size_bytes DESC, f.partial_hash, f.path",
         min_size,
     )
 }
