@@ -12,12 +12,12 @@
 //! The pipeline only reads files. Nothing on disk is changed or deleted.
 
 pub mod hash;
+pub mod lanes;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rayon::prelude::*;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -27,6 +27,7 @@ use crate::error::{AppError, AppResult};
 use crate::jobs::JobLock;
 use crate::paths::open_path;
 use hash::HashError;
+use lanes::Work;
 
 pub const EVENT_PROGRESS: &str = "dedupe://progress";
 pub const EVENT_FINISHED: &str = "dedupe://finished";
@@ -298,7 +299,7 @@ impl DedupeManager {
 
         // Stage 2: partial hashes.
         let partial_bytes: u64 = todo.iter().map(|c| c.size.min(2 * hash::PARTIAL_CHUNK)).sum();
-        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+        let kinds = lanes::detect_kinds();
         let done = self.hash_stage(
             emit,
             db,
@@ -306,7 +307,8 @@ impl DedupeManager {
             &todo,
             partial_bytes,
             PARTIAL_BATCH,
-            threads,
+            &kinds,
+            Work::Partial,
             counters,
             candidates,
             started,
@@ -325,8 +327,8 @@ impl DedupeManager {
             return Ok(());
         }
 
-        // Stage 3: full SHA-256 for partial matches. Fewer threads: this is
-        // sequential reading of large files, and HDDs dislike parallel seeks.
+        // Stage 3: full SHA-256 for partial matches. Fewer threads per drive:
+        // this is sequential reading of large files.
         let todo = db.with_conn(|c| duplicates::partial_collisions(c, min_size))?;
         let full_bytes: u64 = todo.iter().map(|c| c.size).sum();
         let done = self.hash_stage(
@@ -336,7 +338,8 @@ impl DedupeManager {
             &todo,
             full_bytes,
             FULL_BATCH,
-            threads.min(4),
+            &kinds,
+            Work::Full,
             counters,
             candidates,
             started,
@@ -353,8 +356,9 @@ impl DedupeManager {
         Ok(())
     }
 
-    /// Hashes `todo` in batches on a dedicated rayon pool, storing each batch
-    /// before the next starts. A ticker thread emits progress meanwhile.
+    /// Hashes `todo` with one worker group per drive (see [`lanes`]), so
+    /// several drives are read at the same time. Workers send results to this
+    /// thread, which stores them in batches. A ticker emits progress.
     #[allow(clippy::too_many_arguments)]
     fn hash_stage(
         &self,
@@ -364,7 +368,8 @@ impl DedupeManager {
         todo: &[Candidate],
         bytes_total: u64,
         batch: usize,
-        threads: usize,
+        kinds: &std::collections::HashMap<String, crate::volumes::VolumeKind>,
+        work: Work,
         counters: &Counters,
         candidates: u64,
         started: Instant,
@@ -377,13 +382,19 @@ impl DedupeManager {
         if todo.is_empty() {
             return Ok(0);
         }
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|i| format!("fileforge-hash-{i}"))
-            .build()
-            .map_err(|e| AppError::Internal(format!("Hash-Threads konnten nicht gestartet werden: {e}")))?;
+        let cap = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+        let plan = lanes::plan(todo, kinds, work, cap);
+        log::info!(
+            "Duplikatsuche {stage:?}: {}",
+            plan.iter()
+                .map(|l| format!("{} ({:?}, {} Dateien, {} Threads)", l.volume, l.kind, l.files.len(), l.threads))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
 
         let finished = AtomicBool::new(false);
+        // Set when storing fails, so the workers stop picking up files.
+        let abort = AtomicBool::new(false);
         let mut stored = 0u64;
         std::thread::scope(|s| -> AppResult<()> {
             s.spawn(|| {
@@ -395,39 +406,59 @@ impl DedupeManager {
                     self.emit(emit, self.progress(stage, counters, total, bytes_total, candidates, started));
                 }
             });
-            let result = (|| {
-                for chunk in todo.chunks(batch) {
-                    self.wait_while_paused();
-                    if self.cancel.load(Ordering::SeqCst) {
+
+            // Bounded, so a slow database cannot make results pile up in RAM.
+            let (tx, rx) = std::sync::mpsc::sync_channel::<(i64, String)>(batch * 4);
+            for lane in &plan {
+                let next = Arc::new(AtomicU64::new(0));
+                for _ in 0..lane.threads {
+                    let tx = tx.clone();
+                    let next = Arc::clone(&next);
+                    let (hasher, abort) = (&hasher, &abort);
+                    s.spawn(move || loop {
+                        self.wait_while_paused();
+                        if self.cancel.load(Ordering::Relaxed) || abort.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let i = next.fetch_add(1, Ordering::Relaxed) as usize;
+                        let Some(c) = lane.files.get(i) else { break };
+                        counters.set_current(&c.path);
+                        let r = hasher(c, &self.cancel, counters);
+                        counters.files_done.fetch_add(1, Ordering::Relaxed);
+                        match r {
+                            Ok(h) => {
+                                if tx.send((c.id, h)).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(HashError::Cancelled) => break,
+                            Err(e) => counters.fail(&c.path, &e),
+                        }
+                    });
+                }
+            }
+            drop(tx);
+
+            let mut buffer: Vec<(i64, String)> = Vec::with_capacity(batch);
+            let mut result: AppResult<()> = Ok(());
+            for item in rx.iter() {
+                buffer.push(item);
+                if buffer.len() >= batch {
+                    stored += buffer.len() as u64;
+                    if let Err(e) = db.with_conn(|c| store(c, &buffer)) {
+                        result = Err(e);
+                        abort.store(true, Ordering::SeqCst);
                         break;
                     }
-                    let hashes: Vec<(i64, String)> = pool.install(|| {
-                        chunk
-                            .par_iter()
-                            .filter_map(|c| {
-                                self.wait_while_paused();
-                                if self.cancel.load(Ordering::Relaxed) {
-                                    return None;
-                                }
-                                counters.set_current(&c.path);
-                                let r = hasher(c, &self.cancel, counters);
-                                counters.files_done.fetch_add(1, Ordering::Relaxed);
-                                match r {
-                                    Ok(h) => Some((c.id, h)),
-                                    Err(HashError::Cancelled) => None,
-                                    Err(e) => {
-                                        counters.fail(&c.path, &e);
-                                        None
-                                    }
-                                }
-                            })
-                            .collect()
-                    });
-                    stored += hashes.len() as u64;
-                    db.with_conn(|c| store(c, &hashes))?;
+                    buffer.clear();
                 }
-                Ok(())
-            })();
+            }
+            if result.is_ok() && !buffer.is_empty() {
+                stored += buffer.len() as u64;
+                result = db.with_conn(|c| store(c, &buffer));
+            }
+            // Dropping the receiver (end of scope) unblocks workers after an error.
+            drop(rx);
             finished.store(true, Ordering::SeqCst);
             result
         })?;
