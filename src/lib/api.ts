@@ -1,6 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AppError, AppInfo, IndexStats, OllamaStatus, PathInspection, Root, Volume } from "./types";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import type {
+  AppError,
+  AppInfo,
+  ChartNode,
+  Crumb,
+  DirListing,
+  IndexStats,
+  LargeFile,
+  OllamaStatus,
+  PathInspection,
+  Root,
+  ScanErrorRow,
+  ScannedRoot,
+  ScanStatus,
+  Volume,
+} from "./types";
 
 /** Turns whatever `invoke` rejected with into a readable German message. */
 export function errorMessage(err: unknown): string {
@@ -23,7 +39,31 @@ export const api = {
   listVolumes: () => invoke<Volume[]>("list_volumes"),
   indexStats: () => invoke<IndexStats>("get_index_stats"),
   checkOllama: () => invoke<OllamaStatus>("check_ollama"),
+
+  // Scan
+  startScan: (rootIds?: number[]) => invoke<Root[]>("start_scan", { rootIds: rootIds ?? null }),
+  pauseScan: () => invoke<void>("pause_scan"),
+  resumeScan: () => invoke<void>("resume_scan"),
+  cancelScan: () => invoke<void>("cancel_scan"),
+  scanStatus: () => invoke<ScanStatus>("get_scan_status"),
+  scanErrors: (rootId: number) => invoke<ScanErrorRow[]>("list_scan_errors", { rootId }),
+
+  // TreeSize
+  scannedRoots: () => invoke<ScannedRoot[]>("list_scanned_roots"),
+  listChildren: (dirId: number, fileLimit?: number) => invoke<DirListing>("list_children", { dirId, fileLimit: fileLimit ?? null }),
+  breadcrumbs: (dirId: number) => invoke<Crumb[]>("get_breadcrumbs", { dirId }),
+  chart: (dirId: number, depth?: number) => invoke<ChartNode>("get_chart", { dirId, depth: depth ?? null }),
+  largestFiles: (opts: { rootId?: number; dirId?: number; limit?: number }) =>
+    invoke<LargeFile[]>("get_largest_files", { rootId: opts.rootId ?? null, dirId: opts.dirId ?? null, limit: opts.limit ?? null }),
+  fileDir: (fileId: number) => invoke<number>("get_file_dir", { fileId }),
+  setExcluded: (path: string, isDir: boolean, excluded: boolean) => invoke<void>("set_excluded", { path, isDir, excluded }),
+  listExclusions: () => invoke<string[]>("list_exclusions"),
 };
+
+/** Opens Explorer with the item selected. */
+export function revealInExplorer(path: string): Promise<void> {
+  return revealItemInDir(path);
+}
 
 /** Native folder picker. Returns null when the user cancels. */
 export async function pickFolder(title: string): Promise<string | null> {

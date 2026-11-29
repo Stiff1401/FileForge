@@ -11,16 +11,19 @@ use tauri::State;
 
 use crate::db::roots::{self, Root};
 use crate::db::stats::{self, IndexStats};
+use crate::db::tree::{self, ChartLimits, ChartNode, Crumb, DirListing, LargeFile, ScanErrorRow, ScannedRoot};
 use crate::db::Database;
 use crate::error::{AppError, AppResult};
 use crate::fs_probe::{self, PathInspection};
 use crate::ollama::{self, OllamaStatus, DEFAULT_OLLAMA_URL};
+use crate::scan::{ScanManager, ScanStatus};
 use crate::volumes::{self, Volume};
 
 pub struct AppState {
     pub db: Arc<Database>,
     pub db_path: PathBuf,
     pub http: reqwest::Client,
+    pub scans: Arc<ScanManager>,
 }
 
 async fn run_db<T, F>(state: &State<'_, AppState>, f: F) -> AppResult<T>
@@ -103,4 +106,104 @@ pub async fn list_volumes() -> AppResult<Vec<Volume>> {
     tauri::async_runtime::spawn_blocking(volumes::list_volumes)
         .await
         .map_err(|e| AppError::Internal(e.to_string()))
+}
+
+// ---------------------------------------------------------------------------
+// Scan (Phase 2)
+// ---------------------------------------------------------------------------
+
+/// Starts a background scan of the given roots (all when omitted). Progress
+/// arrives as `scan://progress` events, the result as `scan://finished`.
+#[tauri::command]
+pub async fn start_scan(app: tauri::AppHandle, state: State<'_, AppState>, root_ids: Option<Vec<i64>>) -> AppResult<Vec<Root>> {
+    let scans = Arc::clone(&state.scans);
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || scans.start(app, db, root_ids))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn pause_scan(state: State<'_, AppState>) -> AppResult<()> {
+    state.scans.set_paused(true)
+}
+
+#[tauri::command]
+pub fn resume_scan(state: State<'_, AppState>) -> AppResult<()> {
+    state.scans.set_paused(false)
+}
+
+#[tauri::command]
+pub fn cancel_scan(state: State<'_, AppState>) {
+    state.scans.cancel();
+}
+
+#[tauri::command]
+pub fn get_scan_status(state: State<'_, AppState>) -> ScanStatus {
+    state.scans.status()
+}
+
+// ---------------------------------------------------------------------------
+// TreeSize queries (Phase 2)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_FILE_LIMIT: usize = 2_000;
+const MAX_FILE_LIMIT: usize = 20_000;
+
+#[tauri::command]
+pub async fn list_scanned_roots(state: State<'_, AppState>) -> AppResult<Vec<ScannedRoot>> {
+    run_db(&state, |c| tree::scanned_roots(c)).await
+}
+
+#[tauri::command]
+pub async fn list_children(state: State<'_, AppState>, dir_id: i64, file_limit: Option<usize>) -> AppResult<DirListing> {
+    let limit = file_limit.unwrap_or(DEFAULT_FILE_LIMIT).min(MAX_FILE_LIMIT);
+    run_db(&state, move |c| tree::list_children(c, dir_id, limit)).await
+}
+
+#[tauri::command]
+pub async fn get_breadcrumbs(state: State<'_, AppState>, dir_id: i64) -> AppResult<Vec<Crumb>> {
+    run_db(&state, move |c| tree::ancestors(c, dir_id)).await
+}
+
+#[tauri::command]
+pub async fn get_chart(state: State<'_, AppState>, dir_id: i64, depth: Option<usize>) -> AppResult<ChartNode> {
+    let limits = ChartLimits {
+        depth: depth.unwrap_or(ChartLimits::default().depth).clamp(1, 8),
+        ..ChartLimits::default()
+    };
+    run_db(&state, move |c| tree::chart(c, dir_id, &limits)).await
+}
+
+#[tauri::command]
+pub async fn get_largest_files(
+    state: State<'_, AppState>,
+    root_id: Option<i64>,
+    dir_id: Option<i64>,
+    limit: Option<usize>,
+) -> AppResult<Vec<LargeFile>> {
+    let limit = limit.unwrap_or(100).clamp(1, 1_000);
+    run_db(&state, move |c| tree::largest_files(c, root_id, dir_id, limit)).await
+}
+
+#[tauri::command]
+pub async fn get_file_dir(state: State<'_, AppState>, file_id: i64) -> AppResult<i64> {
+    run_db(&state, move |c| tree::dir_of_file(c, file_id)).await
+}
+
+/// Marks a folder/file as excluded from consolidation (or removes the mark).
+/// Only the index changes; nothing on disk is touched.
+#[tauri::command]
+pub async fn set_excluded(state: State<'_, AppState>, path: String, is_dir: bool, excluded: bool) -> AppResult<()> {
+    run_db(&state, move |c| tree::set_excluded(c, &path, is_dir, excluded)).await
+}
+
+#[tauri::command]
+pub async fn list_exclusions(state: State<'_, AppState>) -> AppResult<Vec<String>> {
+    run_db(&state, |c| tree::list_exclusions(c)).await
+}
+
+#[tauri::command]
+pub async fn list_scan_errors(state: State<'_, AppState>, root_id: i64) -> AppResult<Vec<ScanErrorRow>> {
+    run_db(&state, move |c| tree::scan_errors(c, root_id, 500)).await
 }

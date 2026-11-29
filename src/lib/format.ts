@@ -24,3 +24,30 @@ export function usageColor(pct: number): string {
   if (pct >= 35) return "var(--color-cyan)";
   return "#64748b";
 }
+
+/** Unix seconds → "29.11.2026 14:05". */
+export function formatDate(unix: number | null | undefined, withTime = false): string {
+  if (!unix) return "–";
+  const d = new Date(unix * 1000);
+  return withTime
+    ? d.toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })
+    : d.toLocaleDateString("de-DE", { year: "numeric", month: "2-digit", day: "2-digit" });
+}
+
+/** 83_000 ms → "1 min 23 s". */
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms == null || !Number.isFinite(ms)) return "–";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ${s % 60} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** TreeSize bar colour by share of the parent folder (red > orange > cyan > slate). */
+export function shareColor(pct: number): string {
+  if (pct >= 40) return "#ff4d5e";
+  if (pct >= 15) return "#ff6b2b";
+  if (pct >= 5) return "#00d4ff";
+  return "#64748b";
+}

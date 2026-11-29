@@ -1,5 +1,5 @@
 import { Database } from "lucide-react";
-import { NAV_ITEMS, type ViewId } from "../lib/nav";
+import { BUILT_PHASE, NAV_ITEMS, type ViewId } from "../lib/nav";
 import type { AppInfo } from "../lib/types";
 
 interface Props {
@@ -32,7 +32,7 @@ export default function Sidebar({ active, onSelect, info }: Props) {
               key={item.id}
               type="button"
               onClick={() => onSelect(item.id)}
-              title={item.phase > 1 ? `${item.label} (kommt in Phase ${item.phase})` : item.label}
+              title={item.phase > BUILT_PHASE ? `${item.label} (kommt in Phase ${item.phase})` : item.label}
               aria-current={isActive ? "page" : undefined}
               className={`group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${
                 isActive ? "bg-panel text-white" : "text-muted hover:bg-panel/60 hover:text-white"

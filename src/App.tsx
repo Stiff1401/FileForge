@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import StatusBar from "./components/StatusBar";
+import { useScan } from "./hooks/useScan";
 import { api } from "./lib/api";
 import { NAV_ITEMS, type ViewId } from "./lib/nav";
 import type { AppInfo, IndexStats, OllamaStatus } from "./lib/types";
 import ComingSoonView from "./views/ComingSoonView";
 import DrivesView from "./views/DrivesView";
+import TreeSizeView from "./views/TreeSizeView";
 
 const OLLAMA_POLL_MS = 30_000;
 
@@ -34,6 +36,8 @@ export default function App() {
     return () => window.clearInterval(t);
   }, [refreshStats, refreshOllama]);
 
+  const scan = useScan(refreshStats);
+
   const item = NAV_ITEMS.find((n) => n.id === view)!;
 
   return (
@@ -49,8 +53,14 @@ export default function App() {
             refreshOllama();
           }}
         />
-        <main className="min-h-0 flex-1 overflow-y-auto">
-          {view === "drives" ? <DrivesView onRootsChanged={refreshStats} /> : <ComingSoonView item={item} />}
+        <main className={`min-h-0 flex-1 ${view === "treesize" ? "overflow-hidden" : "overflow-y-auto"}`}>
+          {view === "drives" ? (
+            <DrivesView onRootsChanged={refreshStats} scan={scan} />
+          ) : view === "treesize" ? (
+            <TreeSizeView version={scan.version} onGoToScan={() => setView("drives")} />
+          ) : (
+            <ComingSoonView item={item} />
+          )}
         </main>
       </div>
     </div>

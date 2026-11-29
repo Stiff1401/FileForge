@@ -244,6 +244,34 @@ pub fn to_os_path(p: &NormalizedPath) -> std::path::PathBuf {
     p.path.clone().into()
 }
 
+/// Path handed to the directory walker. On Windows the walk always uses the
+/// extended-length form so folders deeper than MAX_PATH are still read.
+pub fn walk_path(p: &NormalizedPath) -> std::path::PathBuf {
+    if cfg!(windows) {
+        match p.kind {
+            PathKind::Unc => return format!("\\\\?\\UNC\\{}", &p.path[2..]).into(),
+            PathKind::Local => return format!("\\\\?\\{}", p.path).into(),
+            PathKind::Posix => {}
+        }
+    }
+    p.path.clone().into()
+}
+
+/// Inverse of [`walk_path`]: turns a path produced by the walker back into
+/// the display/storage form (`\\?\UNC\s\x` → `\\s\x`, `\\?\D:\x` → `D:\x`).
+/// Invalid UTF-16 in Windows file names is replaced with U+FFFD instead of
+/// panicking.
+pub fn display_path(os: &std::path::Path) -> String {
+    let s = os.to_string_lossy();
+    if let Some(rest) = strip_prefix_ci(&s, "\\\\?\\UNC\\") {
+        format!("\\\\{rest}")
+    } else if let Some(rest) = s.strip_prefix("\\\\?\\") {
+        rest.to_string()
+    } else {
+        s.into_owned()
+    }
+}
+
 /// Display name for a root without a label: last folder name, the share
 /// name, or the drive itself.
 pub fn default_label(p: &NormalizedPath) -> String {
@@ -332,6 +360,14 @@ mod tests {
         assert!(paths_overlap(&norm("\\\\nas\\share"), &norm("\\\\NAS\\share\\sub")));
         assert!(!paths_overlap(&norm("/mnt/a"), &norm("/mnt/ab")));
         assert!(paths_overlap(&norm("/"), &norm("/mnt")));
+    }
+
+    #[test]
+    fn display_path_strips_verbatim_prefixes() {
+        use std::path::Path;
+        assert_eq!(display_path(Path::new("\\\\?\\D:\\Fotos\\a.jpg")), "D:\\Fotos\\a.jpg");
+        assert_eq!(display_path(Path::new("\\\\?\\UNC\\nas\\share\\x")), "\\\\nas\\share\\x");
+        assert_eq!(display_path(Path::new("/mnt/a")), "/mnt/a");
     }
 
     #[test]

@@ -71,3 +71,12 @@
     0 0 0 1px color-mix(in srgb, var(--color-cyan) 50%, transparent),
     0 8px 30px -8px color-mix(in srgb, var(--color-cyan) 40%, transparent);
 }
+
+@keyframes ff-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}

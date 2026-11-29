@@ -1,7 +1,8 @@
-import { Archive, ChevronDown, ChevronUp, GripVertical, HardDrive, Network, Pencil, Trash2, X } from "lucide-react";
+import { Archive, ChevronDown, ChevronUp, GripVertical, HardDrive, Network, Pencil, RefreshCw, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { errorMessage } from "../lib/api";
-import type { PathInspection, Root } from "../lib/types";
+import { formatBytes, formatCount, formatDate } from "../lib/format";
+import type { PathInspection, Root, ScannedRoot } from "../lib/types";
 import PathStatusBadge from "./PathStatusBadge";
 import UsageBar from "./UsageBar";
 
@@ -21,9 +22,27 @@ interface Props {
     onDragEnd: () => void;
   };
   removeHint?: string;
+  /** Result of the last scan of this root, if any. */
+  scanInfo?: ScannedRoot;
+  /** Rescans only this root. */
+  onScan?: () => void;
+  scanDisabled?: boolean;
 }
 
-export default function RootCard({ root, inspection, onRename, onRemove, onMove, canMoveUp, canMoveDown, drag, removeHint }: Props) {
+export default function RootCard({
+  root,
+  inspection,
+  onRename,
+  onRemove,
+  onMove,
+  canMoveUp,
+  canMoveDown,
+  drag,
+  removeHint,
+  scanInfo,
+  onScan,
+  scanDisabled,
+}: Props) {
   const isTarget = root.role === "TARGET";
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(root.label ?? "");
@@ -137,6 +156,19 @@ export default function RootCard({ root, inspection, onRename, onRemove, onMove,
             <UsageBar totalBytes={inspection.totalBytes} availableBytes={inspection.availableBytes} compact />
           </div>
         )}
+        <div className="mt-2 text-[11px] text-dim">
+          {scanInfo?.lastScanAt ? (
+            <>
+              Gescannt {formatDate(scanInfo.lastScanAt, true)} ·{" "}
+              <span className="font-mono text-muted">
+                {formatCount(scanInfo.fileCount)} Dateien · {formatBytes(scanInfo.totalBytes)}
+              </span>
+              {!!scanInfo.lastScanErrors && <span className="text-warn"> · {formatCount(scanInfo.lastScanErrors)} nicht lesbar</span>}
+            </>
+          ) : (
+            "Noch nicht gescannt"
+          )}
+        </div>
         {error && <p className="mt-1.5 text-xs text-bad">{error}</p>}
       </div>
 
@@ -162,6 +194,17 @@ export default function RootCard({ root, inspection, onRename, onRemove, onMove,
               <ChevronDown size={16} />
             </button>
           </div>
+        )}
+        {onScan && (
+          <button
+            type="button"
+            disabled={scanDisabled}
+            onClick={onScan}
+            className="rounded-lg p-2 text-dim transition-colors hover:bg-forge/10 hover:text-forge disabled:opacity-25 disabled:hover:bg-transparent disabled:hover:text-dim"
+            title="Nur diesen Pfad scannen"
+          >
+            <RefreshCw size={16} />
+          </button>
         )}
         {confirmRemove ? (
           <div className="flex items-center gap-1">

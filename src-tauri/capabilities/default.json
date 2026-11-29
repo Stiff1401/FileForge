@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Rechte für das FileForge-Hauptfenster",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": ["core:default", "dialog:allow-open", "opener:allow-reveal-item-in-dir"]
 }

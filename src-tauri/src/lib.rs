@@ -6,6 +6,7 @@ mod error;
 mod fs_probe;
 mod ollama;
 mod paths;
+mod scan;
 mod volumes;
 
 use std::sync::Arc;
@@ -21,6 +22,7 @@ pub const DB_FILE_NAME: &str = "fileforge.db";
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let db_path = data_dir.join(DB_FILE_NAME);
@@ -33,6 +35,7 @@ pub fn run() {
                 db: Arc::new(db),
                 db_path,
                 http,
+                scans: Arc::new(scan::ScanManager::default()),
             });
             Ok(())
         })
@@ -48,6 +51,20 @@ pub fn run() {
             commands::get_index_stats,
             commands::check_ollama,
             commands::list_volumes,
+            commands::start_scan,
+            commands::pause_scan,
+            commands::resume_scan,
+            commands::cancel_scan,
+            commands::get_scan_status,
+            commands::list_scanned_roots,
+            commands::list_children,
+            commands::get_breadcrumbs,
+            commands::get_chart,
+            commands::get_largest_files,
+            commands::get_file_dir,
+            commands::set_excluded,
+            commands::list_exclusions,
+            commands::list_scan_errors,
         ])
         .run(tauri::generate_context!())
         .expect("FileForge konnte nicht gestartet werden");
