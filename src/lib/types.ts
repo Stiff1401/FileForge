@@ -222,6 +222,8 @@ export interface DedupeFinished {
   duplicateFiles: number;
   reclaimableBytes: number;
   errorCount: number;
+  /** Cloud-only placeholders (OneDrive "nur online"), not read. */
+  cloudSkipped?: number;
   errors: HashFailure[];
 }
 

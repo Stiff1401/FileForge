@@ -17,6 +17,9 @@ pub enum HashError {
     Io(std::io::Error),
     /// The file is no longer the size recorded at scan time.
     Changed { expected: u64, actual: u64 },
+    /// Cloud placeholder (OneDrive & co. "nur online"): reading it would
+    /// start a download, or fails when the sync client is not running.
+    CloudOnly,
     Cancelled,
 }
 
@@ -28,18 +31,47 @@ impl std::fmt::Display for HashError {
                 f,
                 "Datei hat sich seit dem Scan geändert ({expected} → {actual} Bytes). Bitte neu scannen."
             ),
+            HashError::CloudOnly => write!(f, "Nur in der Cloud gespeichert (nicht lokal), übersprungen"),
             HashError::Cancelled => write!(f, "Abgebrochen"),
         }
     }
 }
 
+/// ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING ("Der Clouddateianbieter wird nicht
+/// ausgeführt"). Other placeholders are caught by their attributes.
+const CLOUD_OS_ERRORS: &[i32] = &[362];
+
 impl From<std::io::Error> for HashError {
     fn from(e: std::io::Error) -> Self {
+        if cfg!(windows) && e.raw_os_error().is_some_and(|c| CLOUD_OS_ERRORS.contains(&c)) {
+            return HashError::CloudOnly;
+        }
         HashError::Io(e)
     }
 }
 
+/// True for cloud placeholders whose content is not on the local disk.
+#[cfg(windows)]
+pub fn is_cloud_placeholder(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+    const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    std::fs::symlink_metadata(path)
+        .map(|m| m.file_attributes() & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+pub fn is_cloud_placeholder(_path: &Path) -> bool {
+    false
+}
+
 fn open_checked(path: &Path, expected: u64) -> Result<File, HashError> {
+    // Checked before opening: opening a placeholder triggers a download.
+    if is_cloud_placeholder(path) {
+        return Err(HashError::CloudOnly);
+    }
     let file = File::open(path)?;
     let actual = file.metadata()?.len();
     if actual != expected {

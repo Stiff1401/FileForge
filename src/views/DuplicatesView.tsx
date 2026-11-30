@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
+  Cloud,
   Copy,
   Crown,
   FileDown,
@@ -121,6 +122,14 @@ function LastRun({ run }: { run: DedupeFinished }) {
           {formatCount(run.candidates)} Kandidaten · {formatCount(run.partialHashed)} Teil-Hashes · {formatCount(run.fullHashed)} SHA-256 ·{" "}
           {formatBytes(run.bytesRead)} gelesen · {formatDuration(run.durationMs)}
         </span>
+        {(run.cloudSkipped ?? 0) > 0 && (
+          <span
+            className="flex items-center gap-1 text-muted"
+            title="OneDrive- oder andere Cloud-Dateien, die nur online liegen. Sie werden nicht gelesen, damit kein Download startet."
+          >
+            <Cloud size={12} /> {formatCount(run.cloudSkipped ?? 0)} nur in der Cloud (übersprungen)
+          </span>
+        )}
         {run.errorCount > 0 && (
           <button type="button" onClick={() => setOpen((o) => !o)} className="flex items-center gap-1 text-warn hover:underline">
             <AlertTriangle size={12} /> {formatCount(run.errorCount)} nicht lesbar

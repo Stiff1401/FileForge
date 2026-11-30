@@ -101,6 +101,9 @@ pub struct DedupeFinished {
     pub duplicate_files: i64,
     pub reclaimable_bytes: i64,
     pub error_count: u64,
+    /// Cloud-only placeholders (e.g. OneDrive "nur online"), not read.
+    #[serde(default)]
+    pub cloud_skipped: u64,
     pub errors: Vec<HashFailure>,
 }
 
@@ -117,6 +120,7 @@ struct Counters {
     files_done: AtomicU64,
     bytes_done: AtomicU64,
     errors: AtomicU64,
+    cloud_skipped: AtomicU64,
     current: Mutex<String>,
     results_version: AtomicU64,
     failures: Mutex<Vec<HashFailure>>,
@@ -129,6 +133,7 @@ impl Counters {
             files_done: AtomicU64::new(0),
             bytes_done: AtomicU64::new(0),
             errors: AtomicU64::new(0),
+            cloud_skipped: AtomicU64::new(0),
             current: Mutex::new(String::new()),
             results_version: AtomicU64::new(0),
             failures: Mutex::new(Vec::new()),
@@ -258,6 +263,7 @@ impl DedupeManager {
             duplicate_files: 0,
             reclaimable_bytes: 0,
             error_count: 0,
+            cloud_skipped: 0,
             errors: Vec::new(),
         };
 
@@ -280,6 +286,7 @@ impl DedupeManager {
         }
 
         out.error_count = counters.errors.load(Ordering::SeqCst);
+        out.cloud_skipped = counters.cloud_skipped.load(Ordering::SeqCst);
         out.errors = counters.failures.lock().map(|f| f.clone()).unwrap_or_default();
         out.duration_ms = started.elapsed().as_millis() as u64;
         out.finished_at = std::time::SystemTime::now()
@@ -441,6 +448,9 @@ impl DedupeManager {
                                 }
                             }
                             Err(HashError::Cancelled) => break,
+                            Err(HashError::CloudOnly) => {
+                                counters.cloud_skipped.fetch_add(1, Ordering::Relaxed);
+                            }
                             Err(e) => counters.fail(&c.path, &e),
                         }
                     });
