@@ -9,10 +9,12 @@ use std::sync::Arc;
 use serde::Serialize;
 use tauri::State;
 
+use crate::db::duplicates::{self, DuplicateAction, DuplicateSummary, GroupFilter, GroupPage, ResolveResult};
 use crate::db::roots::{self, Root};
 use crate::db::stats::{self, IndexStats};
 use crate::db::tree::{self, ChartLimits, ChartNode, Crumb, DirListing, LargeFile, ScanErrorRow, ScannedRoot};
 use crate::db::Database;
+use crate::dedupe::{DedupeManager, DedupeStatus};
 use crate::error::{AppError, AppResult};
 use crate::fs_probe::{self, PathInspection};
 use crate::ollama::{self, OllamaStatus, DEFAULT_OLLAMA_URL};
@@ -24,6 +26,7 @@ pub struct AppState {
     pub db_path: PathBuf,
     pub http: reqwest::Client,
     pub scans: Arc<ScanManager>,
+    pub dedupe: Arc<DedupeManager>,
 }
 
 async fn run_db<T, F>(state: &State<'_, AppState>, f: F) -> AppResult<T>
@@ -206,4 +209,85 @@ pub async fn list_exclusions(state: State<'_, AppState>) -> AppResult<Vec<String
 #[tauri::command]
 pub async fn list_scan_errors(state: State<'_, AppState>, root_id: i64) -> AppResult<Vec<ScanErrorRow>> {
     run_db(&state, move |c| tree::scan_errors(c, root_id, 500)).await
+}
+
+// ---------------------------------------------------------------------------
+// Duplicates (Phase 3)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn start_dedupe(app: tauri::AppHandle, state: State<'_, AppState>, min_size_bytes: Option<u64>) -> AppResult<()> {
+    let dedupe = Arc::clone(&state.dedupe);
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || dedupe.start(app, db, min_size_bytes.unwrap_or(1)))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn pause_dedupe(state: State<'_, AppState>) -> AppResult<()> {
+    state.dedupe.set_paused(true)
+}
+
+#[tauri::command]
+pub fn resume_dedupe(state: State<'_, AppState>) -> AppResult<()> {
+    state.dedupe.set_paused(false)
+}
+
+#[tauri::command]
+pub fn cancel_dedupe(state: State<'_, AppState>) {
+    state.dedupe.cancel();
+}
+
+#[tauri::command]
+pub fn get_dedupe_status(state: State<'_, AppState>) -> DedupeStatus {
+    state.dedupe.status()
+}
+
+#[tauri::command]
+pub async fn get_duplicate_summary(state: State<'_, AppState>) -> AppResult<DuplicateSummary> {
+    run_db(&state, |c| duplicates::summary(c)).await
+}
+
+#[tauri::command]
+pub async fn list_duplicate_groups(state: State<'_, AppState>, filter: GroupFilter) -> AppResult<GroupPage> {
+    run_db(&state, move |c| duplicates::list_groups(c, &filter)).await
+}
+
+#[tauri::command]
+pub async fn set_duplicate_keeper(state: State<'_, AppState>, file_id: i64) -> AppResult<ResolveResult> {
+    ensure_no_dedupe(&state)?;
+    run_db(&state, move |c| duplicates::set_keeper(c, file_id)).await
+}
+
+/// Drops the manual choice for a group and lets the priority rules decide.
+#[tauri::command]
+pub async fn reset_duplicate_keeper(state: State<'_, AppState>, sha256: String) -> AppResult<ResolveResult> {
+    ensure_no_dedupe(&state)?;
+    run_db(&state, move |c| {
+        c.execute("DELETE FROM duplicate_keepers WHERE sha256_hash = ?1", [&sha256])?;
+        duplicates::resolve_all(c)
+    })
+    .await
+}
+
+/// Writes the report to `path` (chosen in a save dialog). Returns the row count.
+#[tauri::command]
+pub async fn export_duplicates_csv(state: State<'_, AppState>, path: String) -> AppResult<u64> {
+    if path.trim().is_empty() {
+        return Err(AppError::Validation("Kein Speicherort gewählt.".into()));
+    }
+    run_db(&state, move |c| duplicates::export_csv(c, std::path::Path::new(&path))).await
+}
+
+#[tauri::command]
+pub async fn set_duplicate_action(state: State<'_, AppState>, action: DuplicateAction) -> AppResult<()> {
+    run_db(&state, move |c| duplicates::set_action(c, action)).await
+}
+
+fn ensure_no_dedupe(state: &State<'_, AppState>) -> AppResult<()> {
+    if state.dedupe.status().running {
+        return Err(AppError::Validation("Die Duplikatsuche läuft noch. Bitte warten, bis sie fertig ist.".into()));
+    }
+    Ok(())
 }

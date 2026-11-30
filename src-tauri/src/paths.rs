@@ -257,6 +257,21 @@ pub fn walk_path(p: &NormalizedPath) -> std::path::PathBuf {
     p.path.clone().into()
 }
 
+/// OS path for opening an indexed file. On Windows the stored display path
+/// gets the extended-length prefix so files deeper than MAX_PATH open too.
+pub fn open_path(stored: &str) -> std::path::PathBuf {
+    if cfg!(windows) {
+        if let Some(rest) = stored.strip_prefix("\\\\") {
+            return format!("\\\\?\\UNC\\{rest}").into();
+        }
+        let b = stored.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+            return format!("\\\\?\\{stored}").into();
+        }
+    }
+    stored.into()
+}
+
 /// Inverse of [`walk_path`]: turns a path produced by the walker back into
 /// the display/storage form (`\\?\UNC\s\x` → `\\s\x`, `\\?\D:\x` → `D:\x`).
 /// Invalid UTF-16 in Windows file names is replaced with U+FFFD instead of

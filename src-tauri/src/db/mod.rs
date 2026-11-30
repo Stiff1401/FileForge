@@ -1,7 +1,9 @@
 //! SQLite access layer: opening `fileforge.db`, connection pragmas (WAL) and
 //! schema migrations.
 
+pub mod duplicates;
 pub mod roots;
+pub mod settings;
 pub mod stats;
 pub mod tree;
 
@@ -13,7 +15,12 @@ use rusqlite::Connection;
 use crate::error::{AppError, AppResult};
 
 /// Ordered list of migrations. Index `i` brings the schema to version `i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("migration_002.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("migration_002.sql"),
+    include_str!("migration_003.sql"),
+    include_str!("migration_004.sql"),
+];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -134,12 +141,14 @@ mod tests {
             names,
             [
                 "directories",
+                "duplicate_keepers",
                 "exclusions",
                 "files",
                 "migration_items",
                 "migration_runs",
                 "roots",
-                "scan_errors"
+                "scan_errors",
+                "settings"
             ]
         );
     }

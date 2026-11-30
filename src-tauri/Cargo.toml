@@ -1,6 +1,6 @@
 [package]
 name = "fileforge"
-version = "0.2.0"
+version = "0.3.0"
 description = "FileForge – Speicheranalyse, Deduplizierung und Konsolidierung"
 authors = ["Stiff1401"]
 edition = "2021"
@@ -28,6 +28,9 @@ fs4 = "1.1.0"
 jwalk = "0.9.0"
 rayon = "1.12.0"
 tauri-plugin-opener = "2"
+blake3 = "1.8.8"
+sha2 = "0.10.9"
+hex = "0.4.3"
 
 [dev-dependencies]
 tempfile = "3"
@@ -37,3 +40,9 @@ codegen-units = 1
 lto = true
 opt-level = 3
 strip = true
+
+# `tauri dev` builds in debug mode. Optimise the dependencies anyway: unoptimised
+# sha2/blake3/SQLite hash and query several times slower, which made the
+# duplicate search CPU-bound in dev. Only the first dev build gets slower.
+[profile.dev.package."*"]
+opt-level = 3
