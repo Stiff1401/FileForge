@@ -1,5 +1,6 @@
 //! FileForge backend entry point.
 
+mod classify;
 mod commands;
 mod db;
 mod dedupe;
@@ -39,7 +40,8 @@ pub fn run() {
                 db_path,
                 http,
                 scans: Arc::new(scan::ScanManager::new(Arc::clone(&jobs))),
-                dedupe: Arc::new(dedupe::DedupeManager::new(jobs)),
+                dedupe: Arc::new(dedupe::DedupeManager::new(Arc::clone(&jobs))),
+                classify: Arc::new(classify::ClassifyManager::new(jobs)),
             });
             Ok(())
         })
@@ -80,6 +82,21 @@ pub fn run() {
             commands::reset_duplicate_keeper,
             commands::export_duplicates_csv,
             commands::set_duplicate_action,
+            commands::start_classify,
+            commands::pause_classify,
+            commands::resume_classify,
+            commands::cancel_classify,
+            commands::get_classify_status,
+            commands::get_classify_summary,
+            commands::get_classifier_settings,
+            commands::set_classifier_settings,
+            commands::get_blueprint_defaults,
+            commands::get_blueprint,
+            commands::set_blueprint,
+            commands::preview_blueprint,
+            commands::render_template_example,
+            commands::reset_classification,
+            commands::list_ollama_models,
         ])
         .run(tauri::generate_context!())
         .expect("FileForge konnte nicht gestartet werden");

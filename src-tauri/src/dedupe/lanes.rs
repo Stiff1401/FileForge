@@ -18,13 +18,30 @@ pub enum Work {
     Full,
 }
 
+/// Anything with a file path that can be scheduled on a lane.
+pub trait LanePath {
+    fn lane_path(&self) -> &str;
+}
+
+impl LanePath for Candidate {
+    fn lane_path(&self) -> &str {
+        &self.path
+    }
+}
+
+impl LanePath for crate::db::classify::WorkItem {
+    fn lane_path(&self) -> &str {
+        &self.path
+    }
+}
+
 #[derive(Debug)]
-pub struct Lane<'a> {
+pub struct Lane<'a, T = Candidate> {
     /// `H:`, `\\server\share` or `/`.
     pub volume: String,
     pub kind: VolumeKind,
     pub threads: usize,
-    pub files: Vec<&'a Candidate>,
+    pub files: Vec<&'a T>,
 }
 
 /// `D:\x\y` → `D:`, `\\server\share\x` → `\\server\share` (lower-case),
@@ -56,11 +73,11 @@ fn threads_for(kind: VolumeKind, work: Work) -> usize {
 /// Groups `todo` by volume (keeping the path order inside each lane, which is
 /// roughly the on-disk order) and assigns threads, at most `cap` in total.
 /// `kinds` maps volume keys (`H:`) to their detected type.
-pub fn plan<'a>(todo: &'a [Candidate], kinds: &HashMap<String, VolumeKind>, work: Work, cap: usize) -> Vec<Lane<'a>> {
-    let mut lanes: Vec<Lane<'a>> = Vec::new();
+pub fn plan<'a, T: LanePath>(todo: &'a [T], kinds: &HashMap<String, VolumeKind>, work: Work, cap: usize) -> Vec<Lane<'a, T>> {
+    let mut lanes: Vec<Lane<'a, T>> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for c in todo {
-        let key = volume_key(&c.path);
+        let key = volume_key(c.lane_path());
         let i = *index.entry(key.clone()).or_insert_with(|| {
             let kind = kinds.get(&key).copied().unwrap_or(VolumeKind::Unknown);
             lanes.push(Lane { volume: key, kind, threads: 0, files: Vec::new() });

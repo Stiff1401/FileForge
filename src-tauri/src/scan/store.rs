@@ -1,12 +1,15 @@
 //! Writes a finished walk into SQLite, replacing the previous index of that
 //! root in a single transaction. If anything fails, the old index stays.
 
-use std::collections::HashMap;
-
 use rusqlite::{params, Connection};
 
 use super::walker::WalkResult;
 use crate::error::{AppError, AppResult};
+
+/// Columns computed from file content (duplicate search, classifier). They
+/// survive a rescan as long as size and modification time are unchanged.
+const DERIVED_COLUMNS: &str = "partial_hash, sha256_hash, media_type, orientation, width, height, exif_date, \
+     doc_category, detected_sender, doc_date, suggested_name, classify_source, classified_at";
 
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
@@ -40,16 +43,18 @@ pub fn replace_root_index(
     }
     let tx = conn.transaction()?;
 
-    // (size, mtime) → (partial, sha256) of the previous index.
-    type Cached = (i64, Option<i64>, Option<String>, Option<String>);
-    let cached: HashMap<String, Cached> = {
-        let mut stmt = tx.prepare(
-            "SELECT path, size_bytes, modified_at, partial_hash, sha256_hash FROM files
-             WHERE root_id = ?1 AND partial_hash IS NOT NULL",
-        )?;
-        let rows = stmt.query_map([root_id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?;
-        rows.collect::<Result<_, _>>()?
-    };
+    // Derived data of the previous index (hashes, classification) is kept
+    // aside and copied back onto files whose size and mtime are unchanged.
+    tx.execute_batch("DROP TABLE IF EXISTS temp.prev_derived")?;
+    tx.execute(
+        &format!(
+            "CREATE TEMP TABLE prev_derived AS SELECT path, size_bytes, modified_at, {DERIVED_COLUMNS} FROM files
+             WHERE root_id = ?1 AND modified_at IS NOT NULL
+               AND (partial_hash IS NOT NULL OR classified_at IS NOT NULL)"
+        ),
+        [root_id],
+    )?;
+    tx.execute_batch("CREATE INDEX temp.prev_derived_path ON prev_derived(path)")?;
 
     // Remove the old index. Duplicate links into it first, then files
     // (they reference directories).
@@ -88,15 +93,11 @@ pub fn replace_root_index(
 
         let mut ins_file = tx.prepare(
             "INSERT INTO files
-                (root_id, dir_id, path, filename, extension, size_bytes, modified_at, created_at, partial_hash, sha256_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                (root_id, dir_id, path, filename, extension, size_bytes, modified_at, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?;
         for f in &result.files {
             let size = to_i64(f.size);
-            let (partial, sha) = match cached.get(&f.path) {
-                Some((s, m, p, h)) if *s == size && *m == f.modified && f.modified.is_some() => (p.as_deref(), h.as_deref()),
-                _ => (None, None),
-            };
             ins_file.execute(params![
                 root_id,
                 dir_ids[f.dir],
@@ -106,8 +107,6 @@ pub fn replace_root_index(
                 size,
                 f.modified,
                 f.created,
-                partial,
-                sha,
             ])?;
             written += 1;
             if written % 20_000 == 0 {
@@ -120,6 +119,21 @@ pub fn replace_root_index(
             ins_err.execute(params![root_id, e.path, e.message])?;
         }
     }
+
+    let assignments = DERIVED_COLUMNS
+        .split(',')
+        .map(|c| format!("{0} = p.{0}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    tx.execute(
+        &format!(
+            "UPDATE files SET {assignments} FROM prev_derived p
+             WHERE files.root_id = ?1 AND files.path = p.path
+               AND files.size_bytes = p.size_bytes AND files.modified_at = p.modified_at"
+        ),
+        [root_id],
+    )?;
+    tx.execute_batch("DROP TABLE temp.prev_derived")?;
 
     tx.execute(
         "UPDATE roots SET last_scan_at = ?1, last_scan_files = ?2, last_scan_bytes = ?3,
