@@ -447,7 +447,7 @@ fn root_names(conn: &Connection) -> AppResult<HashMap<i64, String>> {
         .collect())
 }
 
-fn like_pattern(search: &str) -> String {
+pub(crate) fn like_pattern(search: &str) -> String {
     let escaped = search.replace('!', "!!").replace('%', "!%").replace('_', "!_");
     format!("%{escaped}%")
 }
@@ -535,7 +535,7 @@ pub fn list_groups(conn: &Connection, filter: &GroupFilter) -> AppResult<GroupPa
 // CSV report
 // ---------------------------------------------------------------------------
 
-fn csv_field(s: &str) -> String {
+pub(crate) fn csv_field(s: &str) -> String {
     if s.contains([';', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {

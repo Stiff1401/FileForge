@@ -3,6 +3,7 @@
 
 pub mod classify;
 pub mod duplicates;
+pub mod migration;
 pub mod roots;
 pub mod settings;
 pub mod stats;
@@ -22,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migration_003.sql"),
     include_str!("migration_004.sql"),
     include_str!("migration_005.sql"),
+    include_str!("migration_006.sql"),
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -150,7 +152,8 @@ mod tests {
                 "migration_runs",
                 "roots",
                 "scan_errors",
-                "settings"
+                "settings",
+                "transaction_log"
             ]
         );
     }

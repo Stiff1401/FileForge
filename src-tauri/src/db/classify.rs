@@ -242,10 +242,10 @@ pub fn summary(conn: &Connection) -> AppResult<ClassifySummary> {
 // Blueprint preview
 // ---------------------------------------------------------------------------
 
-const FACT_COLUMNS: &str = "f.id, f.root_id, f.path, f.filename, f.extension, f.size_bytes, f.modified_at, f.media_type, \
+pub(crate) const FACT_COLUMNS: &str = "f.id, f.root_id, f.path, f.filename, f.extension, f.size_bytes, f.modified_at, f.media_type, \
      f.orientation, f.exif_date, f.doc_date, f.doc_category, f.detected_sender, f.suggested_name";
 
-fn facts_from_row(r: &Row<'_>, names: &HashMap<i64, String>) -> rusqlite::Result<(i64, String, i64, FileFacts)> {
+pub(crate) fn facts_from_row(r: &Row<'_>, names: &HashMap<i64, String>) -> rusqlite::Result<(i64, String, i64, FileFacts)> {
     let root_id: i64 = r.get(1)?;
     let ext: Option<String> = r.get(4)?;
     let media: Option<String> = r.get(7)?;
@@ -275,7 +275,7 @@ fn facts_from_row(r: &Row<'_>, names: &HashMap<i64, String>) -> rusqlite::Result
     ))
 }
 
-fn root_names(conn: &Connection) -> AppResult<HashMap<i64, String>> {
+pub(crate) fn root_names(conn: &Connection) -> AppResult<HashMap<i64, String>> {
     Ok(roots::list_roots(conn)?.into_iter().map(|r| (r.id, r.display_name)).collect())
 }
 

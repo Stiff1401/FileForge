@@ -433,3 +433,127 @@ export interface TemplateExample {
   sourcePath: string;
   rendered: string;
 }
+
+// ---------------------------------------------------------------------------
+// Dry run, copy & undo (Phase 5)
+// ---------------------------------------------------------------------------
+
+export type ConflictPolicy = "RENAME" | "SKIP";
+export type RunStatus = "SIMULATED" | "RUNNING" | "INTERRUPTED" | "COMPLETED" | "FAILED" | "ROLLED_BACK";
+export type PlanStatus = "NEW" | "RENAMED" | "CONFLICT" | "DUPLICATE" | "EXCLUDED";
+export type ItemStatus = "PENDING" | "DONE" | "SKIPPED" | "ERROR" | "ROLLED_BACK";
+export type ItemAction = "COPY" | "HARDLINK" | "SKIP_DUPLICATE" | "SKIP_CONFLICT" | "EXCLUDED";
+
+export interface MigrationOptions {
+  conflictPolicy: ConflictPolicy;
+  verify: boolean;
+}
+
+export interface RunRow {
+  id: number;
+  createdAt: number;
+  startedAt: number | null;
+  completedAt: number | null;
+  status: RunStatus;
+  targetRoot: string;
+  conflictPolicy: ConflictPolicy;
+  duplicateAction: DuplicateAction;
+  verify: boolean;
+  totalFiles: number;
+  copyFiles: number;
+  copyBytes: number;
+  copiedFiles: number;
+  bytesTransferred: number;
+  skippedDuplicates: number;
+  duplicateBytes: number;
+  errorCount: number;
+  message: string | null;
+}
+
+export interface CategoryTotal {
+  category: string;
+  files: number;
+  bytes: number;
+}
+
+export interface StatusTotal {
+  key: string;
+  files: number;
+  bytes: number;
+}
+
+export interface PlanSummary {
+  run: RunRow;
+  byCategory: CategoryTotal[];
+  byPlanStatus: StatusTotal[];
+  byStatus: StatusTotal[];
+  excludedFiles: number;
+  conflicts: number;
+  targetFreeBytes: number | null;
+  stale: boolean;
+  unclassified: number;
+  dedupeMissing: boolean;
+}
+
+export interface ItemFilter {
+  runId: number;
+  planStatus?: PlanStatus | null;
+  status?: ItemStatus | null;
+  search?: string | null;
+  offset?: number;
+  limit?: number;
+}
+
+export interface ItemRow {
+  id: number;
+  sourcePath: string;
+  targetPath: string;
+  sizeBytes: number;
+  category: string;
+  action: ItemAction;
+  planStatus: PlanStatus;
+  status: ItemStatus;
+  message: string | null;
+}
+
+export interface ItemPage {
+  total: number;
+  items: ItemRow[];
+}
+
+export type MigrateKind = "COPY" | "ROLLBACK";
+
+export interface MigrateProgress {
+  kind: MigrateKind;
+  runId: number;
+  paused: boolean;
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  bytesPerSec: number;
+  errors: number;
+  phase: string;
+  currentPath: string;
+  elapsedMs: number;
+  etaMs: number | null;
+}
+
+export interface MigrateFinished {
+  kind: MigrateKind;
+  runId: number;
+  status: RunStatus;
+  cancelled: boolean;
+  failed: string | null;
+  filesDone: number;
+  bytesDone: number;
+  errors: number;
+  skipped: number;
+  durationMs: number;
+}
+
+export interface MigrateStatus {
+  running: boolean;
+  paused: boolean;
+  lastProgress: MigrateProgress | null;
+}
