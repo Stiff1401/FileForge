@@ -295,3 +295,141 @@ export interface ResolveResult {
   duplicateFiles: number;
   reclaimableBytes: number;
 }
+
+// ---------------------------------------------------------------------------
+// Classification & blueprint (Phase 4)
+// ---------------------------------------------------------------------------
+
+export type MediaType = "IMAGE" | "DOCUMENT" | "VIDEO" | "AUDIO" | "APP" | "ARCHIVE" | "OTHER";
+export type ResetScope = "ALL" | "DOCUMENTS" | "IMAGES";
+
+export interface ClassifyProgress {
+  paused: boolean;
+  filesDone: number;
+  filesTotal: number;
+  images: number;
+  documents: number;
+  ocrUsed: number;
+  ollamaUsed: number;
+  errors: number;
+  currentPath: string;
+  elapsedMs: number;
+  etaMs: number | null;
+}
+
+export interface ClassifyFailure {
+  path: string;
+  message: string;
+}
+
+export interface ClassifyFinished {
+  cancelled: boolean;
+  failed: string | null;
+  finishedAt: number;
+  durationMs: number;
+  classified: number;
+  images: number;
+  documents: number;
+  ocrUsed: number;
+  ollamaUsed: number;
+  cloudSkipped: number;
+  errorCount: number;
+  errors: ClassifyFailure[];
+}
+
+export interface ClassifyStatus {
+  running: boolean;
+  paused: boolean;
+  lastProgress: ClassifyProgress | null;
+}
+
+export interface CountBytes {
+  key: string;
+  files: number;
+  bytes: number;
+}
+
+export interface ClassifySummary {
+  uniqueFiles: number;
+  classified: number;
+  pending: number;
+  byMedia: CountBytes[];
+  byOrientation: CountBytes[];
+  byCategory: CountBytes[];
+  bySource: CountBytes[];
+  imagesWithExifDate: number;
+  ocrAvailable: boolean;
+  lastRun: ClassifyFinished | null;
+}
+
+export interface CategoryRule {
+  id: string;
+  folder: string;
+  keywords: string[];
+}
+
+export interface OllamaSettings {
+  enabled: boolean;
+  url: string;
+  model: string;
+}
+
+export interface ClassifierSettings {
+  categories: CategoryRule[];
+  ollama: OllamaSettings;
+  ocrEnabled: boolean;
+}
+
+export interface RouteRule {
+  id: string;
+  label: string;
+  enabled: boolean;
+  mediaTypes: MediaType[];
+  extensions: string[];
+  docCategories: string[];
+  folder: string;
+  rename: string;
+}
+
+export interface Blueprint {
+  rules: RouteRule[];
+  fallbackFolder: string;
+}
+
+export interface Placeholder {
+  token: string;
+  description: string;
+}
+
+export interface BlueprintDefaults {
+  blueprint: Blueprint;
+  settings: ClassifierSettings;
+  placeholders: Placeholder[];
+}
+
+export interface FolderPreview {
+  folder: string;
+  files: number;
+  bytes: number;
+}
+
+export interface SampleTarget {
+  fileId: number;
+  sourcePath: string;
+  targetPath: string;
+  ruleId: string | null;
+  renamed: boolean;
+}
+
+export interface BlueprintPreview {
+  folders: FolderPreview[];
+  samples: SampleTarget[];
+  totalFiles: number;
+  totalBytes: number;
+  unclassified: number;
+}
+
+export interface TemplateExample {
+  sourcePath: string;
+  rendered: string;
+}

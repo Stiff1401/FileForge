@@ -1,6 +1,7 @@
 //! SQLite access layer: opening `fileforge.db`, connection pragmas (WAL) and
 //! schema migrations.
 
+pub mod classify;
 pub mod duplicates;
 pub mod roots;
 pub mod settings;
@@ -20,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migration_002.sql"),
     include_str!("migration_003.sql"),
     include_str!("migration_004.sql"),
+    include_str!("migration_005.sql"),
 ];
 
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

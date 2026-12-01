@@ -9,6 +9,9 @@ use std::sync::Arc;
 use serde::Serialize;
 use tauri::State;
 
+use crate::classify::blueprint::{self, Blueprint};
+use crate::classify::{ClassifyManager, ClassifyStatus};
+use crate::db::classify::{self as classify_db, BlueprintPreview, ClassifierSettings, ClassifySummary};
 use crate::db::duplicates::{self, DuplicateAction, DuplicateSummary, GroupFilter, GroupPage, ResolveResult};
 use crate::db::roots::{self, Root};
 use crate::db::stats::{self, IndexStats};
@@ -27,6 +30,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub scans: Arc<ScanManager>,
     pub dedupe: Arc<DedupeManager>,
+    pub classify: Arc<ClassifyManager>,
 }
 
 async fn run_db<T, F>(state: &State<'_, AppState>, f: F) -> AppResult<T>
@@ -101,7 +105,8 @@ pub async fn get_index_stats(state: State<'_, AppState>) -> AppResult<IndexStats
 
 #[tauri::command]
 pub async fn check_ollama(state: State<'_, AppState>) -> AppResult<OllamaStatus> {
-    Ok(ollama::probe(&state.http, DEFAULT_OLLAMA_URL).await)
+    let url = run_db(&state, |c| classify_db::get_settings(c)).await.map(|s| s.ollama.url).unwrap_or_else(|_| DEFAULT_OLLAMA_URL.into());
+    Ok(ollama::probe(&state.http, &url).await)
 }
 
 #[tauri::command]
@@ -288,6 +293,137 @@ pub async fn set_duplicate_action(state: State<'_, AppState>, action: DuplicateA
 fn ensure_no_dedupe(state: &State<'_, AppState>) -> AppResult<()> {
     if state.dedupe.status().running {
         return Err(AppError::Validation("Die Duplikatsuche läuft noch. Bitte warten, bis sie fertig ist.".into()));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Classification & blueprint (Phase 4)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn start_classify(app: tauri::AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let manager = Arc::clone(&state.classify);
+    let db = Arc::clone(&state.db);
+    let http = state.http.clone();
+    tauri::async_runtime::spawn_blocking(move || manager.start(app, db, http))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn pause_classify(state: State<'_, AppState>) -> AppResult<()> {
+    state.classify.set_paused(true)
+}
+
+#[tauri::command]
+pub fn resume_classify(state: State<'_, AppState>) -> AppResult<()> {
+    state.classify.set_paused(false)
+}
+
+#[tauri::command]
+pub fn cancel_classify(state: State<'_, AppState>) {
+    state.classify.cancel();
+}
+
+#[tauri::command]
+pub fn get_classify_status(state: State<'_, AppState>) -> ClassifyStatus {
+    state.classify.status()
+}
+
+#[tauri::command]
+pub async fn get_classify_summary(state: State<'_, AppState>) -> AppResult<ClassifySummary> {
+    run_db(&state, |c| classify_db::summary(c)).await
+}
+
+#[tauri::command]
+pub async fn get_classifier_settings(state: State<'_, AppState>) -> AppResult<ClassifierSettings> {
+    run_db(&state, |c| classify_db::get_settings(c)).await
+}
+
+/// Saves the settings and returns them normalised (ids, folder names).
+#[tauri::command]
+pub async fn set_classifier_settings(state: State<'_, AppState>, settings: ClassifierSettings) -> AppResult<ClassifierSettings> {
+    ensure_no_classify(&state)?;
+    run_db(&state, move |c| classify_db::set_settings(c, settings)).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintDefaults {
+    pub blueprint: Blueprint,
+    pub settings: ClassifierSettings,
+    pub placeholders: Vec<Placeholder>,
+}
+
+#[derive(Serialize)]
+pub struct Placeholder {
+    pub token: &'static str,
+    pub description: &'static str,
+}
+
+/// Factory defaults (for "Zurücksetzen") and the placeholder reference.
+#[tauri::command]
+pub fn get_blueprint_defaults() -> BlueprintDefaults {
+    BlueprintDefaults {
+        blueprint: Blueprint::default(),
+        settings: ClassifierSettings::default(),
+        placeholders: blueprint::PLACEHOLDERS.iter().map(|(token, description)| Placeholder { token, description }).collect(),
+    }
+}
+
+#[tauri::command]
+pub async fn get_blueprint(state: State<'_, AppState>) -> AppResult<Blueprint> {
+    run_db(&state, |c| classify_db::get_blueprint(c)).await
+}
+
+#[tauri::command]
+pub async fn set_blueprint(state: State<'_, AppState>, blueprint: Blueprint) -> AppResult<()> {
+    run_db(&state, move |c| classify_db::set_blueprint(c, &blueprint)).await
+}
+
+/// Routes every unique file through an unsaved blueprint (live preview).
+#[tauri::command]
+pub async fn preview_blueprint(state: State<'_, AppState>, blueprint: Blueprint) -> AppResult<BlueprintPreview> {
+    run_db(&state, move |c| {
+        let settings = classify_db::get_settings(c)?;
+        classify_db::preview(c, &blueprint, &settings.categories)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateExample {
+    pub source_path: String,
+    pub rendered: String,
+}
+
+#[tauri::command]
+pub async fn render_template_example(state: State<'_, AppState>, template: String, file_id: Option<i64>) -> AppResult<TemplateExample> {
+    run_db(&state, move |c| {
+        let settings = classify_db::get_settings(c)?;
+        let (source_path, rendered) = classify_db::render_example(c, &template, file_id, &settings.categories)?;
+        Ok(TemplateExample { source_path, rendered })
+    })
+    .await
+}
+
+/// Marks files for re-classification; returns how many.
+#[tauri::command]
+pub async fn reset_classification(state: State<'_, AppState>, scope: String) -> AppResult<u64> {
+    ensure_no_classify(&state)?;
+    run_db(&state, move |c| classify_db::reset(c, &scope)).await
+}
+
+#[tauri::command]
+pub async fn list_ollama_models(state: State<'_, AppState>, url: String) -> AppResult<Vec<String>> {
+    ollama::list_models(&state.http, url.trim()).await.map_err(AppError::Validation)
+}
+
+fn ensure_no_classify(state: &State<'_, AppState>) -> AppResult<()> {
+    if state.classify.is_running() {
+        return Err(AppError::Validation("Die Klassifizierung läuft noch. Bitte warten oder abbrechen.".into()));
     }
     Ok(())
 }

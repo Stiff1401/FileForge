@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import StatusBar from "./components/StatusBar";
+import { useClassify } from "./hooks/useClassify";
 import { useDedupe } from "./hooks/useDedupe";
 import { useScan } from "./hooks/useScan";
 import { api } from "./lib/api";
 import { NAV_ITEMS, type ViewId } from "./lib/nav";
 import type { AppInfo, IndexStats, OllamaStatus } from "./lib/types";
+import ClassifyRulesView from "./views/ClassifyRulesView";
 import ComingSoonView from "./views/ComingSoonView";
 import DrivesView from "./views/DrivesView";
 import DuplicatesView from "./views/DuplicatesView";
@@ -40,6 +42,7 @@ export default function App() {
 
   const scan = useScan(refreshStats);
   const dedupe = useDedupe(refreshStats);
+  const classify = useClassify(refreshStats);
 
   const item = NAV_ITEMS.find((n) => n.id === view)!;
 
@@ -68,6 +71,14 @@ export default function App() {
               scanRunning={scan.running}
               onGoToScan={() => setView("drives")}
               onChanged={refreshStats}
+            />
+          ) : view === "rules" ? (
+            <ClassifyRulesView
+              classify={classify}
+              scanVersion={scan.version}
+              dedupeVersion={dedupe.version}
+              otherJobRunning={scan.running || dedupe.running}
+              onGoToScan={() => setView("drives")}
             />
           ) : (
             <ComingSoonView item={item} />

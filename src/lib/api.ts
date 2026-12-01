@@ -4,6 +4,14 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
   AppError,
   AppInfo,
+  Blueprint,
+  BlueprintDefaults,
+  BlueprintPreview,
+  ClassifierSettings,
+  ClassifyStatus,
+  ClassifySummary,
+  ResetScope,
+  TemplateExample,
   ChartNode,
   Crumb,
   DedupeStatus,
@@ -77,6 +85,24 @@ export const api = {
   resetKeeper: (sha256: string) => invoke<ResolveResult>("reset_duplicate_keeper", { sha256 }),
   exportDuplicatesCsv: (path: string) => invoke<number>("export_duplicates_csv", { path }),
   setDuplicateAction: (action: DuplicateAction) => invoke<void>("set_duplicate_action", { action }),
+
+  // Classification & blueprint
+  startClassify: () => invoke<void>("start_classify"),
+  pauseClassify: () => invoke<void>("pause_classify"),
+  resumeClassify: () => invoke<void>("resume_classify"),
+  cancelClassify: () => invoke<void>("cancel_classify"),
+  classifyStatus: () => invoke<ClassifyStatus>("get_classify_status"),
+  classifySummary: () => invoke<ClassifySummary>("get_classify_summary"),
+  classifierSettings: () => invoke<ClassifierSettings>("get_classifier_settings"),
+  setClassifierSettings: (settings: ClassifierSettings) => invoke<ClassifierSettings>("set_classifier_settings", { settings }),
+  blueprintDefaults: () => invoke<BlueprintDefaults>("get_blueprint_defaults"),
+  blueprint: () => invoke<Blueprint>("get_blueprint"),
+  setBlueprint: (blueprint: Blueprint) => invoke<void>("set_blueprint", { blueprint }),
+  previewBlueprint: (blueprint: Blueprint) => invoke<BlueprintPreview>("preview_blueprint", { blueprint }),
+  renderTemplate: (template: string, fileId?: number | null) =>
+    invoke<TemplateExample>("render_template_example", { template, fileId: fileId ?? null }),
+  resetClassification: (scope: ResetScope) => invoke<number>("reset_classification", { scope }),
+  ollamaModels: (url: string) => invoke<string[]>("list_ollama_models", { url }),
 };
 
 /** Opens Explorer with the item selected. */
