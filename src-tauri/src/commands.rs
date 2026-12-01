@@ -12,6 +12,8 @@ use tauri::State;
 use crate::classify::blueprint::{self, Blueprint};
 use crate::classify::{ClassifyManager, ClassifyStatus};
 use crate::db::classify::{self as classify_db, BlueprintPreview, ClassifierSettings, ClassifySummary};
+use crate::db::migration::{self, ItemFilter, ItemPage, MigrationOptions, PlanSummary, RunRow};
+use crate::migrate::{JobKind, MigrateStatus, MigrationManager};
 use crate::db::duplicates::{self, DuplicateAction, DuplicateSummary, GroupFilter, GroupPage, ResolveResult};
 use crate::db::roots::{self, Root};
 use crate::db::stats::{self, IndexStats};
@@ -31,6 +33,7 @@ pub struct AppState {
     pub scans: Arc<ScanManager>,
     pub dedupe: Arc<DedupeManager>,
     pub classify: Arc<ClassifyManager>,
+    pub migrate: Arc<MigrationManager>,
 }
 
 async fn run_db<T, F>(state: &State<'_, AppState>, f: F) -> AppResult<T>
@@ -426,4 +429,134 @@ fn ensure_no_classify(state: &State<'_, AppState>) -> AppResult<()> {
         return Err(AppError::Validation("Die Klassifizierung läuft noch. Bitte warten oder abbrechen.".into()));
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Dry run, copy & undo (Phase 5)
+// ---------------------------------------------------------------------------
+
+/// Free bytes on the volume holding `path` (longest matching mount point).
+fn free_bytes_for(path: &str) -> Option<u64> {
+    let key = path.to_lowercase();
+    volumes::list_volumes()
+        .into_iter()
+        .filter(|v| !v.mount_point.is_empty() && key.starts_with(&v.mount_point.to_lowercase()))
+        .max_by_key(|v| v.mount_point.len())
+        .map(|v| v.available_bytes)
+}
+
+fn ensure_idle(state: &State<'_, AppState>) -> AppResult<()> {
+    if let Some(job) = state.migrate_jobs_current() {
+        return Err(AppError::Validation(format!("Gerade läuft: {job}. Bitte warten, bis es fertig ist.")));
+    }
+    Ok(())
+}
+
+impl AppState {
+    fn migrate_jobs_current(&self) -> Option<&'static str> {
+        if self.scans.status().running {
+            Some("Scan")
+        } else if self.dedupe.status().running {
+            Some("Duplikatsuche")
+        } else if self.classify.is_running() {
+            Some("Klassifizierung")
+        } else if self.migrate.is_running() {
+            Some("Kopieren")
+        } else {
+            None
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn get_migration_options(state: State<'_, AppState>) -> AppResult<MigrationOptions> {
+    run_db(&state, |c| migration::get_options(c)).await
+}
+
+/// Saves the options and builds a new dry-run plan. Touches no file.
+#[tauri::command]
+pub async fn plan_migration(state: State<'_, AppState>, options: MigrationOptions) -> AppResult<PlanSummary> {
+    ensure_idle(&state)?;
+    run_db(&state, move |c| {
+        migration::set_options(c, &options)?;
+        let id = migration::plan(c, &options)?;
+        let target = migration::get_run(c, id)?.target_root;
+        migration::summary(c, id, free_bytes_for(&target))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_plan_summary(state: State<'_, AppState>, run_id: i64) -> AppResult<PlanSummary> {
+    run_db(&state, move |c| {
+        let target = migration::get_run(c, run_id)?.target_root;
+        migration::summary(c, run_id, free_bytes_for(&target))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn list_migration_runs(state: State<'_, AppState>) -> AppResult<Vec<RunRow>> {
+    run_db(&state, |c| migration::list_runs(c)).await
+}
+
+#[tauri::command]
+pub async fn list_migration_items(state: State<'_, AppState>, filter: ItemFilter) -> AppResult<ItemPage> {
+    run_db(&state, move |c| migration::list_items(c, &filter)).await
+}
+
+#[tauri::command]
+pub async fn start_migration(app: tauri::AppHandle, state: State<'_, AppState>, run_id: i64) -> AppResult<()> {
+    ensure_idle(&state)?;
+    let m = Arc::clone(&state.migrate);
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || m.start(app, db, run_id, JobKind::Copy))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn rollback_migration(app: tauri::AppHandle, state: State<'_, AppState>, run_id: i64) -> AppResult<()> {
+    ensure_idle(&state)?;
+    let m = Arc::clone(&state.migrate);
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || m.start(app, db, run_id, JobKind::Rollback))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn pause_migration(state: State<'_, AppState>) -> AppResult<()> {
+    state.migrate.set_paused(true)
+}
+
+#[tauri::command]
+pub fn resume_migration(state: State<'_, AppState>) -> AppResult<()> {
+    state.migrate.set_paused(false)
+}
+
+#[tauri::command]
+pub fn cancel_migration(state: State<'_, AppState>) {
+    state.migrate.cancel();
+}
+
+#[tauri::command]
+pub fn get_migration_status(state: State<'_, AppState>) -> MigrateStatus {
+    state.migrate.status()
+}
+
+#[tauri::command]
+pub async fn export_migration_csv(state: State<'_, AppState>, run_id: i64, path: String) -> AppResult<u64> {
+    if path.trim().is_empty() {
+        return Err(AppError::Validation("Kein Speicherort gewählt.".into()));
+    }
+    run_db(&state, move |c| migration::export_csv(c, run_id, std::path::Path::new(&path))).await
+}
+
+#[tauri::command]
+pub async fn delete_migration_run(state: State<'_, AppState>, run_id: i64) -> AppResult<()> {
+    if state.migrate.is_running() {
+        return Err(AppError::Validation("Während des Kopierens nicht möglich.".into()));
+    }
+    run_db(&state, move |c| migration::delete_run(c, run_id)).await
 }

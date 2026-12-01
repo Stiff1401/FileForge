@@ -3,6 +3,12 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
   AppError,
+  ItemFilter,
+  ItemPage,
+  MigrateStatus,
+  MigrationOptions,
+  PlanSummary,
+  RunRow,
   AppInfo,
   Blueprint,
   BlueprintDefaults,
@@ -103,6 +109,21 @@ export const api = {
     invoke<TemplateExample>("render_template_example", { template, fileId: fileId ?? null }),
   resetClassification: (scope: ResetScope) => invoke<number>("reset_classification", { scope }),
   ollamaModels: (url: string) => invoke<string[]>("list_ollama_models", { url }),
+
+  // Dry run, copy & undo
+  migrationOptions: () => invoke<MigrationOptions>("get_migration_options"),
+  planMigration: (options: MigrationOptions) => invoke<PlanSummary>("plan_migration", { options }),
+  planSummary: (runId: number) => invoke<PlanSummary>("get_plan_summary", { runId }),
+  migrationRuns: () => invoke<RunRow[]>("list_migration_runs"),
+  migrationItems: (filter: ItemFilter) => invoke<ItemPage>("list_migration_items", { filter }),
+  startMigration: (runId: number) => invoke<void>("start_migration", { runId }),
+  rollbackMigration: (runId: number) => invoke<void>("rollback_migration", { runId }),
+  pauseMigration: () => invoke<void>("pause_migration"),
+  resumeMigration: () => invoke<void>("resume_migration"),
+  cancelMigration: () => invoke<void>("cancel_migration"),
+  migrationStatus: () => invoke<MigrateStatus>("get_migration_status"),
+  exportMigrationCsv: (runId: number, path: string) => invoke<number>("export_migration_csv", { runId, path }),
+  deleteMigrationRun: (runId: number) => invoke<void>("delete_migration_run", { runId }),
 };
 
 /** Opens Explorer with the item selected. */
@@ -117,9 +138,9 @@ export async function pickFolder(title: string): Promise<string | null> {
 }
 
 /** Native save dialog for the duplicate report. Returns null when cancelled. */
-export async function pickCsvTarget(defaultName: string): Promise<string | null> {
+export async function pickCsvTarget(defaultName: string, title = "Duplikat-Bericht speichern"): Promise<string | null> {
   const selected = await save({
-    title: "Duplikat-Bericht speichern",
+    title,
     defaultPath: defaultName,
     filters: [{ name: "CSV", extensions: ["csv"] }],
   });

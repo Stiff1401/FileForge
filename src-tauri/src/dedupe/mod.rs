@@ -247,7 +247,7 @@ impl DedupeManager {
         Ok(())
     }
 
-    fn run(&self, emit: Emit<'_>, db: &Database, min_size: u64) -> DedupeFinished {
+    pub(crate) fn run(&self, emit: Emit<'_>, db: &Database, min_size: u64) -> DedupeFinished {
         let started = Instant::now();
         let counters = Counters::new();
         let mut out = DedupeFinished {

@@ -3,6 +3,7 @@ import Sidebar from "./components/Sidebar";
 import StatusBar from "./components/StatusBar";
 import { useClassify } from "./hooks/useClassify";
 import { useDedupe } from "./hooks/useDedupe";
+import { useMigrate } from "./hooks/useMigrate";
 import { useScan } from "./hooks/useScan";
 import { api } from "./lib/api";
 import { NAV_ITEMS, type ViewId } from "./lib/nav";
@@ -11,6 +12,7 @@ import ClassifyRulesView from "./views/ClassifyRulesView";
 import ComingSoonView from "./views/ComingSoonView";
 import DrivesView from "./views/DrivesView";
 import DuplicatesView from "./views/DuplicatesView";
+import PreviewStartView from "./views/PreviewStartView";
 import TreeSizeView from "./views/TreeSizeView";
 
 const OLLAMA_POLL_MS = 30_000;
@@ -43,6 +45,7 @@ export default function App() {
   const scan = useScan(refreshStats);
   const dedupe = useDedupe(refreshStats);
   const classify = useClassify(refreshStats);
+  const migrate = useMigrate(refreshStats);
 
   const item = NAV_ITEMS.find((n) => n.id === view)!;
 
@@ -77,8 +80,16 @@ export default function App() {
               classify={classify}
               scanVersion={scan.version}
               dedupeVersion={dedupe.version}
-              otherJobRunning={scan.running || dedupe.running}
+              otherJobRunning={scan.running || dedupe.running || migrate.running}
               onGoToScan={() => setView("drives")}
+            />
+          ) : view === "preview" ? (
+            <PreviewStartView
+              migrate={migrate}
+              otherJobRunning={scan.running || dedupe.running || classify.running}
+              scanVersion={scan.version}
+              onGoTo={setView}
+              onChanged={refreshStats}
             />
           ) : (
             <ComingSoonView item={item} />

@@ -7,6 +7,7 @@ mod dedupe;
 mod error;
 mod fs_probe;
 mod jobs;
+mod migrate;
 mod ollama;
 mod paths;
 mod scan;
@@ -31,6 +32,8 @@ pub fn run() {
             let db_path = data_dir.join(DB_FILE_NAME);
             let db = Database::open(&db_path)
                 .map_err(|e| format!("Index-Datenbank {} konnte nicht geöffnet werden: {e}", db_path.display()))?;
+            // A copy run that was active when the app closed can be resumed.
+            db.with_conn(|c| db::migration::mark_interrupted(c))?;
             let http = reqwest::Client::builder()
                 .user_agent(concat!("FileForge/", env!("CARGO_PKG_VERSION")))
                 .build()?;
@@ -41,7 +44,8 @@ pub fn run() {
                 http,
                 scans: Arc::new(scan::ScanManager::new(Arc::clone(&jobs))),
                 dedupe: Arc::new(dedupe::DedupeManager::new(Arc::clone(&jobs))),
-                classify: Arc::new(classify::ClassifyManager::new(jobs)),
+                classify: Arc::new(classify::ClassifyManager::new(Arc::clone(&jobs))),
+                migrate: Arc::new(migrate::MigrationManager::new(jobs)),
             });
             Ok(())
         })
@@ -97,6 +101,19 @@ pub fn run() {
             commands::render_template_example,
             commands::reset_classification,
             commands::list_ollama_models,
+            commands::get_migration_options,
+            commands::plan_migration,
+            commands::get_plan_summary,
+            commands::list_migration_runs,
+            commands::list_migration_items,
+            commands::start_migration,
+            commands::rollback_migration,
+            commands::pause_migration,
+            commands::resume_migration,
+            commands::cancel_migration,
+            commands::get_migration_status,
+            commands::export_migration_csv,
+            commands::delete_migration_run,
         ])
         .run(tauri::generate_context!())
         .expect("FileForge konnte nicht gestartet werden");
